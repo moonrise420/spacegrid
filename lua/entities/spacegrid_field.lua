@@ -103,6 +103,12 @@ if SERVER then
 		end
 	end
 
+	-- the whole sheet, on or off: E and R take a field whose opening one looks through (sv_use.lua, SheetOnRay)
+	function ENT:SGSheetBounds()
+		local w, h = self:GetWide(), self:GetTall()
+		return Vector(-8, -w / 2, -h / 2), Vector(8, w / 2, h / 2)
+	end
+
 	function ENT:SGSetPassable(pass)
 		if self:GetPassable() == pass then return end
 		each(self, function(e)

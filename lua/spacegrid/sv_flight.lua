@@ -87,6 +87,17 @@ function SpaceGrid.DropIdleCore(hull)
 	hull.SGCore = nil
 end
 
+-- will building on this hull park it (DropIdleCore: its automatic core flying, nobody at the helm)? A piece cut off it then
+-- parks as well - it took the flight it had and flew off on its own while the rest stood still, with whoever stood on the
+-- seam (hunt_cutseam / hunt_cutroof)
+function SpaceGrid.WillPark(hull)
+	local core = IsValid(hull) and hull.SGCore
+	if not IsValid(core) or not core.SGAuto then return false end
+	local seat = core.PilotSeat
+	if IsValid(seat) and IsValid(seat:GetDriver()) then return false end
+	return core.Helm and core.Helm.on and hasStarCore() or false
+end
+
 -- called by SpaceGrid.Commit after the seats are made: a core welded on by StarCore's own tool looks at the changed
 -- ship again; the automatic one is only made for a pilot (SpaceGrid.MakeCore, from TakeHelm)
 function SpaceGrid.SyncCore(hull)

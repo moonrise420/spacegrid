@@ -63,7 +63,10 @@ if SERVER then
 		SpaceGrid.Say(ply, key, "@" .. SpaceGrid.WhyKey(reason or "does not fit here") .. "|" .. tostring(reason or ""))
 	end
 else
+	--
+	local cvChat = CreateClientConVar("spacegrid_chat", "1", true, false, "SpaceGrid: its messages in the chat (1) or none (0)")
 	net.Receive("SpaceGrid.Say", function()
+		if not cvChat:GetBool() then return end
 		local key = net.ReadString()
 		local args = {}
 		for i = 1, net.ReadUInt(4) do

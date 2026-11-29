@@ -405,19 +405,33 @@ function TOOL:Reload(tr)
 	if (ply.SGNextR or 0) > CurTime() then return false end
 	ply.SGNextR = CurTime() + 0.25
 	-- R on a door, gate or hangar door set into an opening: that door goes (R shut the opening behind it with a cap
-	-- instead). Without it the opening is an open end and gets its cap by itself, as any end.
+	-- instead). Without it the opening is an open end and gets its cap by itself, as any end. A field that is off or an
+	-- open door keeps only a thin strip: R takes the door or field whose opening the line goes
+	-- through (sv_use.lua, SheetOnRay). What it leaves is an opening, opened by hand: R aimed through it again shuts it
+	-- with its end wall.
+	--
 	--
 	local d = tr.Entity
-	if not ply:KeyDown(IN_USE) and IsValid(d) and d.SpaceGridDoor and IsValid(hull) and hull.SG and mayTouch(ply, hull) then
+	if not ply:KeyDown(IN_USE) and not (IsValid(d) and d.SpaceGridDoor) and SpaceGrid.SheetOnRay then
+		local s = SpaceGrid.SheetOnRay(tr.StartPos, tr.Normal, tr.Hit and math.min(tr.StartPos:Distance(tr.HitPos) + 16, RAY_MAX) or RAY_MAX, ply)
+		if s then d = s end
+	end
+	local dh = hullOf(d)
+	if not ply:KeyDown(IN_USE) and IsValid(d) and d.SpaceGridDoor and IsValid(dh) and dh.SG and mayTouch(ply, dh) then
+		local at = d:WorldSpaceCenter()
 		if d.SGJoint then
-			SpaceGrid.SetJointSeal(hull, d.SGJoint, nil)
-			SpaceGrid.Play(tr.HitPos, SpaceGrid.Sounds.tool.take)
+			SpaceGrid.SetJointSeal(dh, d.SGJoint, nil)
+			SpaceGrid.Play(at, SpaceGrid.Sounds.tool.take)
 			return true
 		end
 		local part = d.SGPart
-		if part and hull.SG.parts[part.id] == part and SpaceGrid.IsDoorPart(part.t) then
-			SpaceGrid.Play(tr.HitPos, SpaceGrid.Sounds.tool.take)
-			SpaceGrid.RemovePart(hull, part.id)
+		if part and dh.SG.parts[part.id] == part and SpaceGrid.IsDoorPart(part.t) then
+			SpaceGrid.Play(at, SpaceGrid.Sounds.tool.take)
+			dh.SG.open = dh.SG.open or {}
+			for i, f in ipairs(part.ports) do
+				if part.links[i] then dh.SG.open[SpaceGrid.PortKey(f.pos)] = true end   -- (kept by Commit while the end is free)
+			end
+			SpaceGrid.RemovePart(dh, part.id)
 			return true
 		end
 	end

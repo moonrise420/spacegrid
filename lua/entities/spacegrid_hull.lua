@@ -138,9 +138,14 @@ if SERVER then
 		if IsValid(phys) and (po or data.SGFrozen ~= nil) then
 			local frozen = SpaceGrid.TooBig(e)
 			if data.SGFrozen ~= nil then frozen = frozen or data.SGFrozen else frozen = frozen or po.Frozen end
-			phys:EnableMotion(not frozen)
-			if not frozen then phys:Wake() end
+			-- (by the keel's own way: a new keel is held until its links are made, then let go - set moving at once, it moved in
+			-- its own hull in that tick, the way of the 11-21 crash)
+			if SpaceGrid.KeelWant then SpaceGrid.KeelWant(e, not frozen) else phys:EnableMotion(not frozen) if not frozen then phys:Wake() end end
 		end
+		-- pasted into another ship (a player pastes where he looks; the copy of a flying ship onto it): the two keels lay in
+		-- each other and threw both ships at 1500-1800 (hunt_pastenear) - they do not meet until apart, as the two halves of a
+		-- cut
+		if SpaceGrid.KeelApartOverlap then SpaceGrid.KeelApartOverlap(e) end
 		return e
 	end, "Data")
 else

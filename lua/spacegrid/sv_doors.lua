@@ -108,6 +108,9 @@ function SpaceGrid.SyncDoors(hull)
 				e:Spawn()
 				e:SetParent(hull)
 				e.SGGroup = g
+				-- (R on a force-field plug left the field and shut the joint behind it with a cap - the tool saw no part in
+				-- the field and took the line through it for "shut this joint"; a door knows its part)
+				e.SGPart, e.SGJoint = g.part, g.joint
 				if IsValid(hull.SGOwner) and e.CPPISetOwner then e:CPPISetOwner(hull.SGOwner) end
 				hull:DeleteOnRemove(e)
 				g[#g + 1] = e
@@ -294,6 +297,12 @@ function SpaceGrid.ThrowBack(self, e, w, h)
 	-- moment a ship's body was made anew - something welded on - it had none, and the ship's own shut doors threw the
 	-- ship across the map.)
 	if e.SGHull == hull or e.SGRiderOf == hull or e == hull.SGCore then return end
+	-- (nor the keel of a ship this one lies in for the moment - a ship pasted into it, the halves of a cut, sv_keel.lua KeelApart:
+	-- the pasted copy's shut doors put the flying ship 198, 558, 1035, 1551 units away, one push a tick, and left its crew
+	-- standing in the air., hunt_pastecrew; the ships' own wall check, SheetWall, already let them pass)
+	if e.SGApart and e.SGApart[hull] ~= nil then return end
+	local hk = hull.SGKeel
+	if IsValid(e.SGHull) and IsValid(hk) and hk.SGApart and hk.SGApart[e.SGHull] ~= nil then return end
 	local core = hull.SGCore
 	if IsValid(core) and StarCore and StarCore.PartCore and StarCore.PartCore[e] == core then return end
 	local phys = e:GetPhysicsObject()
@@ -451,7 +460,10 @@ function SpaceGrid.SheetWall(hull, k, kp)
 	local hit
 	for _, d in ipairs(ents.FindInBox(c0 - ex, c0 + ex)) do
 		local other = d.SpaceGridDoor and d:GetParent()
-		if IsValid(other) and other ~= hull then
+		-- (not the doors of a ship this one lies in for the moment - the two halves of a cut, a ship pasted into it, sv_keel.lua
+		-- KeelApart: they pass each other until apart, and the pasted copy's shut doors stopped the flying ship dead, 400 -> 0,
+		-- its helm's speed taken away)
+		if IsValid(other) and other ~= hull and not (k.SGApart and k.SGApart[other] ~= nil) then
 			local on, w, h, THICK = holds(d)
 			if on then
 				local dp, da = d:GetPos(), d:GetAngles()

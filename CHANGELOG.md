@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.1
+**Ships in ships**
+- A ship pasted into a flying one (duplicator) no longer throws either ship, its shut doors no longer stop or push the flying one, and it doesn't take the flying ship's crates or crew with it.
+- A ship cut in two with nobody at the helm parks whole. A ship docked or parked in the cut-off piece stays with that piece instead of being dragged through the walls.
+- A ship coming out of a Stargate no longer shakes its welded parts and docked ships.
+- A ship landing on another ship's roof rests on it instead of hanging in the air above it.
+
+**Building**
+- Building a part where someone stands, or a crate, car or chair, moves them out of the new wall (whoever sits in the car goes along). A ship pasted or loaded onto people does the same.
+- People standing where a part comes off in flight keep the ship's speed.
+
+**Looks**
+- No more flicker where you look through bulkheads, at the seams between end caps and at the back of the engines.
+
+**Doors and force fields**
+- E switches a force field that was turned off back on, and locks a door also while it stands open (an iris hatch could not be locked).
+- R on a force-field plug, door or gate takes it away and leaves the opening open; R again shuts it with its end wall. Before, R put a cap behind the field and the field stayed.
+
+**Settings**
+- New player setting "Messages in chat" (Settings > SpaceGrid) turns SpaceGrid's chat messages off.
+- The "too big for the physgun" hint is one short sentence now.
+
 ## 0.3.0
 **New**
 - A ship can hit people and NPCs. Slow it does nothing, at around 300 units a second it hurts, fast it kills.

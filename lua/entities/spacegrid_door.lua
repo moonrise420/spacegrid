@@ -77,6 +77,9 @@ local function shutBox(w, t, gate, flat)
 	return sheetBox(w, t)
 end
 
+-- the whole doorway, open or shut: E and R take a door whose opening one looks through (sv_use.lua, SheetOnRay)
+function ENT:SGSheetBounds() return shutBox(self:GetWide(), self:SGTall(), self:SGIsGate(), self:GetFlat()) end
+
 function ENT:Initialize()
 	self:EnableCustomCollisions(true)
 	if SERVER then

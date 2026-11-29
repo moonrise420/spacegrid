@@ -4,7 +4,7 @@
 -- (~65,500 and ~32,700 entries); when one is full the game crashes (vphysics access violation, 32- and 64-bit alike).
 -- A moving hull of a few hundred pieces got there as soon as its bounding sphere reached into the map's solid: on
 -- flatgrass from ~340 pieces, on freespace13's broken ground from ~140 - even flying high, a long ship's sphere is big
--- (the owner's crash /21: four Gate halls on freespace13's grass, unfrozen when he sat down at the helm). No game
+-- (a crash: four Gate halls on freespace13's grass, unfrozen when the pilot sat down at the helm). No game
 -- setting and no collision rule stops it; a "shadow" body (as lift platforms are) crashed too once it was near the
 -- map. Only a FROZEN body never counts (tested: 494 pieces, its sphere 6000 into the ground, moved every tick). So:
 --  * the hull (every part, what players walk on and shots hit) stays frozen; after every physics step it is put where
@@ -320,7 +320,7 @@ end
 
 -- The two halves of a cut ship (or a piece that fell off) lie in each other at first: the old ship's keel still has
 -- the old shape for a tick, and blocks of both keels reach a little over the seam. Touching each other's hull there,
--- both were thrown apart, and with many pieces in reach the physics crashed (the owner's E+R cut). So each keel does
+-- both were thrown apart, and with many pieces in reach the physics crashed (an E+R cut). So each keel does
 -- not touch the other half's hull until the two no longer lie in each other (checked every second, below).
 --
 -- (Not StarCore's / GMod's no-collide constraint: StarCore finds a ship by everything constrained to its core, so the
@@ -341,7 +341,9 @@ apartPair = function(k, oh)
 	oh:DeleteOnRemove(c)
 	return c
 end
-function SpaceGrid.KeelApart(a, b)
+-- (onlyA: b is not built anew - a ship something was pasted into: holding its keel let its helm lose the ship, and it fell -
+-- hunt_pastenear)
+function SpaceGrid.KeelApart(a, b, onlyA)
 	local ka, kb = IsValid(a) and a.SGKeel, IsValid(b) and b.SGKeel
 	if not (IsValid(ka) and IsValid(kb)) then return end
 	ka.SGApart = ka.SGApart or {}; if ka.SGApart[b] == nil then ka.SGApart[b] = true end
@@ -349,7 +351,7 @@ function SpaceGrid.KeelApart(a, b)
 	a.SGApartK = a.SGApartK or {}; a.SGApartK[kb] = true
 	b.SGApartK = b.SGApartK or {}; b.SGApartK[ka] = true
 	SpaceGrid.KeelHold(ka)
-	SpaceGrid.KeelHold(kb)
+	if not onlyA then SpaceGrid.KeelHold(kb) end
 	-- (a few ticks: a hull with something welded on is rebuilt a tick later, sv_hull.lua Commit, and makes its own
 	-- links a tick after that)
 	timer.Simple(0.15, function()
@@ -360,7 +362,7 @@ function SpaceGrid.KeelApart(a, b)
 			end
 		end
 		SpaceGrid.KeelRelease(ka)
-		SpaceGrid.KeelRelease(kb)
+		if not onlyA then SpaceGrid.KeelRelease(kb) end
 	end)
 end
 
@@ -386,6 +388,38 @@ local function keelInHull(k, oh)
 	end
 	return false
 end
+-- a hull made where another ship is (pasted into it): the two keels do not meet until apart (SpaceGrid.KeelApart)
+function SpaceGrid.KeelApartOverlap(hull)
+	if not (IsValid(hull) and hull.SGMins and IsValid(hull.SGKeel)) then return end
+	local function box(h)
+		local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+		for _, c in ipairs(corners(h.SGMins, h.SGMaxs)) do
+			local w = h:LocalToWorld(c)
+			lo = Vector(math.min(lo.x, w.x), math.min(lo.y, w.y), math.min(lo.z, w.z))
+			hi = Vector(math.max(hi.x, w.x), math.max(hi.y, w.y), math.max(hi.z, w.z))
+		end
+		return lo, hi
+	end
+	local a, b = box(hull)
+	for oh in pairs(SpaceGrid.Keeled) do
+		if IsValid(oh) and oh ~= hull and oh.SGMins and IsValid(oh.SGKeel) then
+			local c, d = box(oh)
+			if a.x < d.x and b.x > c.x and a.y < d.y and b.y > c.y and a.z < d.z and b.z > c.z and keelInHull(hull.SGKeel, oh) then
+				SpaceGrid.KeelApart(hull, oh, true)
+				-- (at once, not a few ticks later as after a cut, where both are held: the flying keel ran into the new hull - a hull
+				-- is a still body, the game never asks about it - and the ship stopped dead, 468 -> 2)
+				local ka, kb = hull.SGKeel, oh.SGKeel
+				if kb.SGApart and not isPair(kb.SGApart[hull]) then kb.SGApart[hull] = apartPair(kb, hull) or true end
+				if ka.SGApart and not isPair(ka.SGApart[oh]) then ka.SGApart[oh] = apartPair(ka, oh) or true end
+				-- (and the two keels for a second: the new one is held still, and the game never asks about a still body - the
+				-- flying ship ran into it and stopped dead, 400 -> 2, then went on; by then the keel rule takes over)
+				local c = apartPair(hull.SGKeel, oh.SGKeel)
+				if isPair(c) then timer.Simple(1, function() if isPair(c) then c:Input("EnableCollisions", nil, nil, nil) c:Remove() end end) end
+			end
+		end
+	end
+end
+
 timer.Create("SpaceGrid.KeelApart", 1, 0, function()
 	for hull in pairs(keeled) do
 		local k = IsValid(hull) and hull.SGKeel
@@ -597,6 +631,10 @@ local function pushShip(hull, kp, oh, ok, okp, d, n)
 	if hm and hm.vel then
 		local hin = (hm.vel - cv):Dot(n)
 		if hin < 0 then hm.vel = hm.vel - n * hin end
+		-- (and the height its helm holds: taken anew from where it was pushed to. Held, the helm lifted it back into the ceiling
+		-- of a hall that came down on it every tick - a carrier cut in two in flight, its rear half falling round a small ship
+		-- that hovered in it: a corner 22 deep, shoved back and forth, once thrown at 1546)
+		hm.targetZ, hm.zStuck = nil, 0
 	end
 	hull.SGShipsBack = (hull.SGShipsBack or 0) + 1   -- (tests read it)
 end
@@ -649,7 +687,9 @@ local function onRoof(hull, oh)
 	local l = hull:WorldToLocal(c)
 	local tall = (oh.SGMins and oh.SGMaxs) and (oh.SGMaxs.z - oh.SGMins.z) or 200
 	if not (l.x > mn.x and l.x < mx.x and l.y > mn.y and l.y < mx.y and l.z > mn.z and l.z < mx.z + tall) then return false end
-	local tr = util.TraceLine({ start = c, endpos = c - hull:GetUp() * (tall * 0.5 + 30), ignoreworld = true, filter = function(x) return x == hull end })
+	-- (resting on it, within 3: one still coming down onto the roof was caught 20 units over it (within 30) and held there,
+	-- hanging in the air - with 8, 7 on a server, ptsix)
+	local tr = util.TraceLine({ start = c, endpos = c - hull:GetUp() * (tall * 0.5 + 3), ignoreworld = true, filter = function(x) return x == hull end })
 	return tr.Hit and not tr.StartSolid
 end
 -- another ship parked in this one, not docked: it stays on its place in it, as it is
@@ -701,6 +741,23 @@ local function stowShips(hull)
 	hull.SGStowShips = next(new) and new or nil
 end
 SpaceGrid.StowShips = stowShips
+-- let go of a ship parked in or on this one, moving on at vel (a hull cut in two: the ship over the cut-off piece is that piece's
+-- to hold, it takes it up at its next look - held on, the other piece carried it off its roof, 2708 units)
+function SpaceGrid.StowRelease(hull, oh, vel)
+	local list = hull.SGStowShips and hull.SGStowShips[oh]
+	if not list then return end
+	hull.SGStowShips[oh] = nil
+	if not next(hull.SGStowShips) then hull.SGStowShips = nil end
+	for _, t in ipairs(list) do
+		if isPair(t[4]) then t[4]:Input("EnableCollisions", nil, nil, nil) t[4]:Remove() end
+		local p = t[5] and IsValid(t[1]) and t[1]:GetPhysicsObject()
+		if IsValid(p) then
+			p:EnableMotion(true)
+			if vel then p:SetVelocity(vel) end
+			p:Wake()
+		end
+	end
+end
 local function placeShips(hull)
 	for oh, list in pairs(hull.SGStowShips) do
 		for _, t in ipairs(list) do
@@ -1065,6 +1122,7 @@ local function unrest(e, hull)
 	p:Wake()
 end
 SpaceGrid.Resting = resting
+SpaceGrid.Unrest = unrest   -- (sv_hull.lua: a crate at rest where a new wall comes is moved out)
 local function someoneNear(e)
 	local c, r = e:WorldSpaceCenter(), e:BoundingRadius() + 90
 	for _, ply in ipairs(player.GetAll()) do
@@ -1177,6 +1235,19 @@ hook.Add("Tick", "SpaceGrid.CarSettle", function()
 		end
 	end
 end)
+-- (sv_hull.lua: a car moved out of a new wall. Moved while free, its wheels stayed in the wall and pulled the jeep back in
+-- at 2442 - so it goes frozen and is let go the way a landed ship lets go of its cars, up and back with its wheels under
+-- it. A car held on a moving ship is frozen anyway: it keeps its new spot. hunt_buildveh)
+function SpaceGrid.CarMoveTo(e, pos, hull)
+	local held = e.SGCarBodies ~= nil
+	carFreeze(e, true)
+	e:SetPos(pos)
+	carStill(e)
+	if held or not IsValid(hull) then e.SGCarAt = nil return end
+	local lp, la = WorldToLocal(pos, e:GetAngles(), hull:GetPos(), hull:GetAngles())
+	e.SGCarAt = { hull = hull, lp = lp, la = la, tick = engine.TickCount() }
+	settling[e] = { at = e.SGCarAt, n = 0 }
+end
 local function carryMany(e, hull, oldPos, oldAng, newPos, newAng, free)
 	local function step(p, set)
 		local lp, la = WorldToLocal(p:GetPos(), p:GetAngles(), oldPos, oldAng)
@@ -1505,7 +1576,11 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 			local inner = hull.SGStowShips and (hull.SGStowShips[gr] and gr or ab and IsValid(ab.inner) and hull.SGStowShips[ab.inner] and tick - ab.tick < 40 and ab.inner) or nil
 			-- (on something welded on - a ring platform - or on a lift, a seat of it: the ship's own)
 			local under = IsValid(gr) and gr ~= hull and (gr.SGRiderOf == hull or gr:GetParent() == hull) and gr or nil
-			local on = (gr == hull or inner or under) and not (ab and ab.hull ~= hull and (ab.ride or 0) > CurTime()) or (ab and ab.hull == hull and (tick - ab.tick < 40 or (ab.ride or 0) > CurTime()))
+			-- (nor by the floor of a ship kept apart from the one it is aboard while it is still in that one: a copy pasted right
+			-- onto a flying ship lies floor on floor, and when the copy was let go a citizen took its floor for his ground and fell
+			-- with it - 1 run in 2. After a cut he is no more in the old half's parts: the piece takes him)
+			local held = ab and ab.hull ~= hull and IsValid(ab.hull) and ((k.SGApart and k.SGApart[ab.hull] ~= nil) or (IsValid(ab.hull.SGKeel) and ab.hull.SGKeel.SGApart and ab.hull.SGKeel.SGApart[hull] ~= nil)) and middleIn(ab.hull, e)
+			local on = (gr == hull or inner or under) and not held and not (ab and ab.hull ~= hull and (ab.ride or 0) > CurTime()) or (ab and ab.hull == hull and (tick - ab.tick < 40 or (ab.ride or 0) > CurTime()))
 			local lp, la = WorldToLocal(e:GetPos(), e:GetAngles(), oldPos, oldAng)
 			-- (one that dies here - in a jump, off its feet - stays where it fell until its body takes its place; it stood still
 			-- in the air while the ship flew on, a fast headcrab) (and one that came in
@@ -1566,7 +1641,10 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				p:SetAngles(na)
 				e.SGCarryAt, e.SGCarryTick, e.SGCarryHull = np, tick, newPos
 			end
-		elseif carryable(e, hull, k) and not (innerOf and inInner(innerOf, e)) then
+		-- (nor one at rest on another ship it still lies in: that ship holds it - a copy pasted into a flying ship woke the
+		-- flying ship's resting crate as the copy was let go, and the crate sank through the flying deck with the falling copy;
+		-- hunt_pastecrew. A crate in a piece cut off is no more in the old hull's parts: the piece takes it)
+		elseif carryable(e, hull, k) and not (innerOf and inInner(innerOf, e)) and not (resting[e] and resting[e].hull ~= hull and IsValid(resting[e].hull) and middleIn(resting[e].hull, e)) then
 			-- (where its body is: a sleeping thing's entity keeps the place from before the last step until it wakes -
 			-- read from there, it was put back by the ship's whole step each time and thrown at the walls)
 			if resting[e] then unrest(e) end
@@ -2003,7 +2081,7 @@ hook.Add("ShouldCollide", "SpaceGrid.Keel", function(a, b)
 	return keelMeets(k, o)
 end)
 
--- Ramps and open gates (the owner's second play test on freespace13: no cockpit got into a gate that stands on a ramp, and
+-- Ramps and open gates (a play test on freespace13: no cockpit got into a gate that stands on a ramp, and
 -- out of "Spawn" one came out in the ramp, one in the hall under the map's floor). A ramp reaches up to a few dozen units
 -- under its gate's middle - a ship that fits through the gate did not fit over the ramp, and out of the gate its body was
 -- in the ramp and the physics pushed it out any way, also down through the floor. So near an open gate a ship passes
@@ -2057,15 +2135,22 @@ end)
 
 -- A ship that comes out of a gate stands clear in front of it (and later the hall under Spawn): its rear out of the gate,
 -- its bottom over the floor and the ramp there. A body that came out in the floor was pushed on down by the physics. All of
--- it moves: hull, keel, what is welded to the keel, who stands in it.
+-- it moves: hull, keel, what is welded to the keel, who stands in it. (both places read before either is set: the entity's SetPos
+-- moves its physics too, read after it the physics got the step twice - a ship's core, welded to the keel, swung off
+-- for a few ticks and a ship docked in it with it; row 151)
+--
+local function moveBy(e, delta)
+	local p = e:GetPhysicsObject()
+	local to, pto = e:GetPos() + delta, IsValid(p) and p:GetPos() + delta
+	e:SetPos(to)
+	if pto then p:SetPos(pto) end
+end
 local function shiftShip(hull, k, delta)
 	local done = { [hull] = true, [k] = true }
 	for e in pairs(constraint.GetAllConstrainedEntities(k) or {}) do
 		if IsValid(e) and not done[e] and not e.SGRiderOf and not e:IsWorld() and not IsValid(e:GetParent()) then
 			done[e] = true
-			e:SetPos(e:GetPos() + delta)
-			local p = e:GetPhysicsObject()
-			if IsValid(p) then p:SetPos(p:GetPos() + delta) end
+			moveBy(e, delta)
 		end
 	end
 	for _, ply in ipairs(player.GetAll()) do
@@ -2082,13 +2167,11 @@ local function shiftShip(hull, k, delta)
 					if IsValid(p.SGKeel) then done[p.SGKeel] = true end
 					SpaceGrid.TeleportShip(p, p:GetPos() + delta, p:GetAngles())
 				elseif not p.SpaceGridKeel then
-					p:SetPos(p:GetPos() + delta)
-					local pp = p:GetPhysicsObject()
-					if IsValid(pp) then pp:SetPos(pp:GetPos() + delta) end
+					moveBy(p, delta)
 				end
 			end
 		end
-		if not done[d] then done[d] = true d:SetPos(d:GetPos() + delta) local pp = d:GetPhysicsObject() if IsValid(pp) then pp:SetPos(pp:GetPos() + delta) end end
+		if not done[d] then done[d] = true moveBy(d, delta) end
 	end
 end
 local function standOut(hull, k)

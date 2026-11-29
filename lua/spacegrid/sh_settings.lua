@@ -12,6 +12,7 @@ local PLAYER_CV = {
 	{ "spacegrid_hum", "set.hum" },
 	{ "spacegrid_roomlights", "set.roomlights" },
 	{ "spacegrid_mesh", "set.mesh" },
+	{ "spacegrid_chat", "set.chat" },
 }
 
 -- (made here, before sv_flight.lua asks for it: replicated, so the page shows the server's value)
