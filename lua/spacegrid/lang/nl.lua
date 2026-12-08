@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Verbinding weer open.]==],
 	["say.door_of_room"] = [==[Die deur hoort bij een ruimte. Richt op een van de wanden om de ruimte weg te halen.]==],
 	["say.seat_keys"] = [==[Stoelweergave: F wisselt tussen stoel en buitenaanzicht, het muiswiel verplaatst de camera.]==],
+	["ctl.seat_view"] = [==[Stoel- / buitenaanzicht]==],
 	["nav.title"] = [==[Navigatie]==],
 	["nav.heading"] = [==[Koers]==],
 	["nav.position"] = [==[Positie]==],

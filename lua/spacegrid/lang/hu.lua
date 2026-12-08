@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Csatlakozás újra nyitva.]==],
 	["say.door_of_room"] = [==[Ez az ajtó egy helyiséghez tartozik. A helyiség eltávolításához célozz az egyik falára.]==],
 	["say.seat_keys"] = [==[Ülésnézet: az F vált az ülés és a külső nézet között, az egérgörgő mozgatja a kamerát.]==],
+	["ctl.seat_view"] = [==[Ülés- / külső nézet]==],
 	["nav.title"] = [==[Navigáció]==],
 	["nav.heading"] = [==[Irány]==],
 	["nav.position"] = [==[Pozíció]==],

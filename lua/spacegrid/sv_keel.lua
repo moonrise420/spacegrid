@@ -1986,10 +1986,11 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 				if hull.SGHeldBy then
 					place(k, kp, hpos, hang)
 					kp:SetVelocity(hp:GetVelocity())
-				elseif hp:IsMotionEnabled() then
+				elseif hp:IsMotionEnabled() or hull.SGUnfreezeAsked then
 					-- (safety net) something else unfroze the ship one sees (another addon, a wire chip, an admin tool):
 					-- frozen again at once, its motion goes to the keel - as one moving body it could crash the game
 					local v = hp:GetVelocity()
+					hull.SGUnfreezeAsked = nil
 					hp:EnableMotion(false)
 					place(k, kp, hpos, hang)
 					kp:EnableMotion(true)
@@ -2630,4 +2631,29 @@ hook.Add("Tick", "SpaceGrid.NoPushThrough", function()
 			st.c = c
 		end
 	end
+end)
+
+-- Explosions inside a ship (bombs, blast waves, wire or admin tools) can unfreeze the ship one sees or take its welds off.
+-- That ship is one body of many pieces: moving for even one physics step it can crash the game's physics (the safety
+-- net in SpaceGrid.KeelFollow comes a tick later). So the ship one sees stays frozen: the unfreeze is only noted, and
+-- that safety net hands it to the keel in the next tick - unless the same code froze it again before (then nothing moves,
+-- as before this guard).
+local PO = FindMetaTable("PhysObj")
+if PO and not PO.SGEnableMotion then
+	PO.SGEnableMotion = PO.EnableMotion
+	PO.EnableMotion = function(p, on)
+		if IsValid(p) then
+			local e = p:GetEntity()
+			if IsValid(e) and e.SpaceGridHull and IsValid(e.SGKeel) and e.SGKeel:GetPhysicsObject() ~= p then
+				if on then e.SGUnfreezeAsked = true return end
+				e.SGUnfreezeAsked = nil
+			end
+		end
+		return PO.SGEnableMotion(p, on)
+	end
+end
+-- Gredwitch's bombs push, unfreeze and unweld what is near the blast unless this hook says no: the ship one sees and
+-- its keel take the blast as damage only
+hook.Add("GredExplosionShouldPreventMove", "SpaceGrid.Keel", function(e)
+	if IsValid(e) and (e.SpaceGridHull or e.SpaceGridKeel) then return true end
 end)

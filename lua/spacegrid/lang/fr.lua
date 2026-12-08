@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Jonction rouverte.]==],
 	["say.door_of_room"] = [==[Cette porte fait partie d'une salle. Pour retirer la salle, vise l'un de ses murs.]==],
 	["say.seat_keys"] = [==[Vue du siège : F bascule entre siège et vue extérieure, la molette déplace la caméra.]==],
+	["ctl.seat_view"] = [==[Vue du siège / extérieure]==],
 	["nav.title"] = [==[Navigation]==],
 	["nav.heading"] = [==[Cap]==],
 	["nav.position"] = [==[Position]==],

@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Spoj ponovno otvoren.]==],
 	["say.door_of_room"] = [==[Ta vrata pripadaju prostoriji. Da ukloniš prostoriju, naciljaj jedan od njezinih zidova.]==],
 	["say.seat_keys"] = [==[Pogled sa sjedala: F prebacuje između sjedala i vanjskog pogleda, kotačić miša pomiče kameru.]==],
+	["ctl.seat_view"] = [==[Pogled sa sjedala / izvana]==],
 	["nav.title"] = [==[Navigacija]==],
 	["nav.heading"] = [==[Kurs]==],
 	["nav.position"] = [==[Položaj]==],

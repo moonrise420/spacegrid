@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Unión abierta de nuevo.]==],
 	["say.door_of_room"] = [==[Esa puerta pertenece a una sala. Para quitar la sala, apunta a una de sus paredes.]==],
 	["say.seat_keys"] = [==[Vista del asiento: F cambia entre asiento y vista exterior, la rueda del ratón mueve la cámara.]==],
+	["ctl.seat_view"] = [==[Vista de asiento / exterior]==],
 	["nav.title"] = [==[Navegación]==],
 	["nav.heading"] = [==[Rumbo]==],
 	["nav.position"] = [==[Posición]==],

@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Ühendus jälle avatud.]==],
 	["say.door_of_room"] = [==[See uks kuulub ruumile. Ruumi eemaldamiseks sihi mõnda selle seina.]==],
 	["say.seat_keys"] = [==[Istme vaade: F vahetab istme- ja välisvaate vahel, hiireratas liigutab kaamerat.]==],
+	["ctl.seat_view"] = [==[Istme- / välisvaade]==],
 	["nav.title"] = [==[Navigatsioon]==],
 	["nav.heading"] = [==[Kurss]==],
 	["nav.position"] = [==[Asukoht]==],

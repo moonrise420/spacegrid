@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Spoj znovu otevřen.]==],
 	["say.door_of_room"] = [==[Ty dveře patří k místnosti. Chceš-li místnost odebrat, miř na některou její stěnu.]==],
 	["say.seat_keys"] = [==[Pohled ze sedadla: F přepíná mezi sedadlem a pohledem zvenku, kolečko myši posouvá kameru.]==],
+	["ctl.seat_view"] = [==[Pohled ze sedadla / zvenku]==],
 	["nav.title"] = [==[Navigace]==],
 	["nav.heading"] = [==[Kurz]==],
 	["nav.position"] = [==[Poloha]==],

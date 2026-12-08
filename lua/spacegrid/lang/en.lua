@@ -100,6 +100,7 @@ return {
 	["say.joint_opened"] = [==[Joint opened.]==],
 	["say.door_of_room"] = [==[That door belongs to a room. To take the room off, aim at one of its walls.]==],
 	["say.seat_keys"] = [==[Seat view: F switches between seat and outside, the mouse wheel moves the camera.]==],
+	["ctl.seat_view"] = [==[Seat / outside view]==],
 	["nav.title"] = [==[Navigation]==],
 	["nav.heading"] = [==[Heading]==],
 	["nav.position"] = [==[Position]==],

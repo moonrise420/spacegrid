@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+**Fixed**
+- Bombs exploding inside a ship no longer crash the game.
+
+**Changed**
+- The F view key is listed in StarCore's F1 key list in the pilot seat.
+
 ## 0.3.1
 **Ships in ships**
 - A ship pasted into a flying one (duplicator) no longer throws either ship, its shut doors no longer stop or push the flying one, and it doesn't take the flying ship's crates or crew with it.

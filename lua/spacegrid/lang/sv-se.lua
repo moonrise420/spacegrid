@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Skarven öppnad.]==],
 	["say.door_of_room"] = [==[Den dörren hör till ett rum. Sikta på en av rummets väggar för att ta bort det.]==],
 	["say.seat_keys"] = [==[Stolsvy: F växlar mellan stol och utsida, mushjulet flyttar kameran.]==],
+	["ctl.seat_view"] = [==[Stolsvy / utsida]==],
 	["nav.title"] = [==[Navigation]==],
 	["nav.heading"] = [==[Kurs]==],
 	["nav.position"] = [==[Position]==],

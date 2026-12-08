@@ -47,6 +47,13 @@ hook.Add("PlayerBindPress", "SpaceGrid.SeatView", function(ply, bind, pressed)
 	if third and bind:find("invnext", 1, true) then zoom = math.min(zoom * 1.14, 4) return true end
 end)
 
+-- StarCore's key list (F1 in the pilot seat): the view key of SpaceGrid's seats
+hook.Add("StarCore.ControlRows", "SpaceGrid.SeatView", function(_, add)
+	if not seat(LocalPlayer()) then return end
+	local k = input.LookupBinding("impulse 100", true)
+	if k and k ~= "" then add(string.upper(k), SpaceGrid.T("ctl.seat_view")) end
+end)
+
 hook.Add("CalcView", "SpaceGrid.SeatView", function(ply, origin, angles, fov)
 	local v = seat(ply)
 	if not v then return end

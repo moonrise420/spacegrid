@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Bağlantı yeniden açık.]==],
 	["say.door_of_room"] = [==[Bu kapı bir odaya ait. Odayı kaldırmak için duvarlarından birine nişan al.]==],
 	["say.seat_keys"] = [==[Koltuk görünümü: F koltuk ile dış görünüm arasında geçiş yapar, fare tekerleği kamerayı hareket ettirir.]==],
+	["ctl.seat_view"] = [==[Koltuk / dış görünüm]==],
 	["nav.title"] = [==[Navigasyon]==],
 	["nav.heading"] = [==[Rota]==],
 	["nav.position"] = [==[Konum]==],

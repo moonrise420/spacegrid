@@ -85,6 +85,7 @@ return {
 	["say.joint_opened"] = [==[Verbindung wieder offen.]==],
 	["say.door_of_room"] = [==[Diese Tür gehört zu einem Raum. Um den Raum zu entfernen, ziele auf eine seiner Wände.]==],
 	["say.seat_keys"] = [==[Sitzansicht: F wechselt zwischen Sitz und Außenansicht, das Mausrad bewegt die Kamera.]==],
+	["ctl.seat_view"] = [==[Sitz- / Außenansicht]==],
 	["nav.title"] = [==[Navigation]==],
 	["nav.heading"] = [==[Kurs]==],
 	["nav.position"] = [==[Position]==],
