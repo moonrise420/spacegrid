@@ -7,7 +7,7 @@ SpaceGrid is a building kit for spaceships and stations. Corridors, halls, hanga
 ## Install
 **Steam Workshop (easiest):** subscribe [there](https://steamcommunity.com/sharedfiles/filedetails/?id=3840679187).
 
-**By hand:** download `spacegrid-0.3.2.zip` from [Releases](../../releases/latest) and unpack it into
+**By hand:** download `spacegrid-0.4.0.zip` from [Releases](../../releases/latest) and unpack it into
 `garrysmod/addons/` (you get the folder `garrysmod/addons/spacegrid`).
 
 ## Bugs, problems and wishes
@@ -15,14 +15,19 @@ Please use [Issues](../../issues): pick *Bug report* or *Wish or idea*. On the S
 
 ## Pictures
 <p>
-<img src=".github/images/01_frigate.jpg" width="49%" alt="">
-<img src=".github/images/02_flight.jpg" width="49%" alt="">
-<img src=".github/images/03_engines.jpg" width="49%" alt="">
-<img src=".github/images/04_command_deck.jpg" width="49%" alt="">
-<img src=".github/images/05_small_bridge.jpg" width="49%" alt="">
-<img src=".github/images/06_crew_room.jpg" width="49%" alt="">
-<img src=".github/images/07_sg_hangar_nebula.jpg" width="49%" alt="">
-<img src=".github/images/08_tool.jpg" width="49%" alt="">
+<img src=".github/images/01_paint_ship.jpg" width="49%" alt="">
+<img src=".github/images/02_frigate.jpg" width="49%" alt="">
+<img src=".github/images/03_lance.jpg" width="49%" alt="">
+<img src=".github/images/04_shield.jpg" width="49%" alt="">
+<img src=".github/images/05_paint_inside.jpg" width="49%" alt="">
+<img src=".github/images/06_breach.jpg" width="49%" alt="">
+<img src=".github/images/07_escape_pod.jpg" width="49%" alt="">
+<img src=".github/images/08_landing_guide.jpg" width="49%" alt="">
+<img src=".github/images/09_boarding_tube.jpg" width="49%" alt="">
+<img src=".github/images/10_hangar_nebula.jpg" width="49%" alt="">
+<img src=".github/images/11_flight.jpg" width="49%" alt="">
+<img src=".github/images/12_engines.jpg" width="49%" alt="">
+<img src=".github/images/13_tool.jpg" width="49%" alt="">
 </p>
 
 ---
@@ -34,6 +39,31 @@ Please use [Issues](../../issues): pick *Bug report* or *Wish or idea*. On the S
 - Gate halls with room for a Stargate, windows and glass domes, doors, airlocks and gates, glass and force-field plugs for every corridor and hall size
 - Cockpits and bridges with crew seats (pilot, gunners, engineers) - five bridges have a captain's chair - complete rooms, room pieces with furniture, a lift and a ladder shaft
 - Engines, thrusters, wings, landing gear, antennas, lamps
+- Weapons, shield modules, escape pods and a landing guide - see below
+
+### Paint
+- A colour, any texture of the game, or both - one part or the whole ship
+- Outside, inside walls, ceilings and floors apart, or "Same look everywhere"
+- Paint tool (Build category), or hold C and right-click a part
+- Saved, duplicated, kept when ships are cut or joined
+
+### Weapons
+- Pulse turrets (S, normal, L), light twin gun, rail cannon, rail battery
+- Point defence: shoots down incoming missiles, rockets and bolts by itself
+- Missile rack with homing missiles; mine layer
+- Spinal lance built from parts: more barrels hit harder
+- Phase torpedo launcher: slow, but passes through shields
+- Grapple harpoon to tow, boarding tube to walk across into another ship
+
+Fired by the pilot, StarCore's gunners or Wire. Admins can limit them in the settings.
+
+### Shields, damage and escape
+- **Shield modules**: one shield around the whole ship (needs Ascension Gates)
+- **Hull breaches**: heavy hits tear holes, the room loses its air, doors lock. Hold E to weld it shut
+- **Escape pods**: capsule, lifeboat, drop pod - Space to launch, they land softly
+
+### Landing guide
+Pad and lane for the XL hangar: a tractor beam sets slow ships down, even while the carrier flies.
 
 ### Building that makes sense
 - Every open end closes itself with a wall: whatever you build is airtight from the start
@@ -53,12 +83,9 @@ Please use [Issues](../../issues): pick *Bug report* or *Wish or idea*. On the S
 A ship with a cockpit, bridge or control desk gets its StarCore core by itself the moment you sit down at the helm. Get up and the ship stays parked where it hovers. Engines and thrusters glow while it moves, landing legs fold in by themselves. With Ascension Gates the ship flies through a Stargate. A destroyed ship looks destroyed: burnt dark hull, fires, then smoke.
 
 ### Controls (pilot seat)
-- **W / S**: forward / back, **A / D**: turn
-- **Space / Ctrl**: up / down, **Shift**: boost
-- **M**: steer with the mouse (A / D then slide sideways), **Alt** held: look around
-- **H**: hover on / off, **J**: freeze / unfreeze the ship
-- **F**: camera behind the ship, mouse wheel: camera distance
-- **Left mouse**: fire the ship's weapons, **R**: ship menu, **E**: get up
+- **W / S** forward / back, **A / D** turn, **Space / Ctrl** up / down, **Shift** boost
+- **M** mouse steering, **Alt** look around, **H** hover, **J** freeze
+- **F** camera behind the ship, **Left mouse** fire, **R** ship menu, **E** get up
 
 These are the default keys. StarCore's keys (M, Alt, H, J...) can be changed in the ship menu (R), Settings tab.
 
@@ -66,7 +93,7 @@ These are the default keys. StarCore's keys (M, Alt, H, J...) can be changed in 
 Spawn menu, SpaceGrid tab > Settings: server settings for admins and your own.
 
 ### Wiremod
-Doors, gates, force fields, lamps, lights and the lift take Wire inputs; the navigation console gives position, speed, heading and more.
+Doors, lights, the lift, weapons, shields, pods and the landing guide take Wire inputs; the navigation console gives position, speed, heading and more.
 
 ---
 
@@ -74,6 +101,7 @@ Doors, gates, force fields, lamps, lights and the lift take Wire inputs; the nav
 Nothing - you can build without anything else. These add to it:
 - **PowerGrid**: air in closed rooms
 - **StarCore**: flying
+- **Ascension Gates**: shield modules
 - [Wiremod](https://steamcommunity.com/sharedfiles/filedetails/?id=160250458): Wire inputs and outputs
 
 All Ascension Gates addons in one click: [Ascension Gates - Complete](https://steamcommunity.com/sharedfiles/filedetails/?id=3840681489)
@@ -87,7 +115,7 @@ All Ascension Gates addons in one click: [Ascension Gates - Complete](https://st
 All texts in English, Czech, German, Spanish, Estonian, French, Croatian, Hungarian, Dutch, Russian, Swedish and Turkish; SpaceGrid follows the game's language.
 
 ## Early version
-This is version 0.3. It builds, flies and holds air, and a lot more is planned: more parts, more rooms, more ways to join them. Tell me what you want to build and what's missing.
+This is version 0.4. It builds, flies, holds air, fights and can be painted, and a lot more is planned: more parts, more rooms, more ways to join them. Tell me what you want to build and what's missing.
 
 ## Privacy
 SpaceGrid collects nothing and never goes online.

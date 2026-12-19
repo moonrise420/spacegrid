@@ -341,8 +341,8 @@ function SpaceGrid.ThrowBack(self, e, w, h)
 	if SpaceGrid.KickOK then SpaceGrid.KickOK(e) end   -- (a push the ship's carry may keep: sv_keel.lua)
 	phys:SetVelocity(v + n * (s * (want - vn)) + base)
 	-- and out of the sheet: a thing that drives itself - a car, an AGP ship, a jumper - sets its own speed again
-	-- every tick and went on through a shut door (tracker: "closed doors and fields must stop props and ships");
-	-- put back to the sheet's face on its side, it meets a wall
+	-- every tick and went on through a shut door; put back to the sheet's face on its side, it meets a wall
+	--
 	local deep = reach(n) + 6 - side * s
 	if deep > 1 and deep < reach(n) * 2 + 12 then
 		local to = e:GetPos() + n * (s * deep)

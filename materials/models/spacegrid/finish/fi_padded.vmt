@@ -1,0 +1,12 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/spacegrid/finish/fi_padded"
+	"$bumpmap" "models/spacegrid/finish/fi_padded_n"
+	"$phong" "1"
+	"$phongexponent" "26"
+	"$phongboost" "1.4"
+	"$phongfresnelranges" "[0.4 0.7 1]"
+	"$envmap" "env_cubemap"
+	"$envmaptint" "[.025 .025 .025]"
+	"$normalmapalphaenvmapmask" "1"
+}

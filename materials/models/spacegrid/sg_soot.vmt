@@ -1,0 +1,6 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/spacegrid/sg_soot"
+	"$translucent" "1"
+	"$nocull" "1"
+}

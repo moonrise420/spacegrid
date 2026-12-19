@@ -25,12 +25,12 @@ function SpaceGrid.SetGear(hull, up)
 	if not IsValid(hull) or not hull.SG then return false end
 	local st, change = hull.SG, {}
 	for pid, p in pairs(st.parts) do
-		if isLeg(p.t) and folded(p.t) ~= up and SpaceGrid.Parts[twin(p.t)] then change[#change + 1] = { pid, twin(p.t), p.pos, p.ang } end
+		if isLeg(p.t) and folded(p.t) ~= up and SpaceGrid.Parts[twin(p.t)] then change[#change + 1] = { pid, twin(p.t), p.pos, p.ang, p.paint } end
 	end
 	if #change == 0 then return false end
 	for _, c in ipairs(change) do
 		SpaceGrid.StateRemove(st, c[1])
-		SpaceGrid.StateAdd(st, c[2], c[3], c[4], c[1])
+		SpaceGrid.StateAdd(st, c[2], c[3], c[4], c[1], c[5])
 	end
 	hull.SGDirty = true
 	SpaceGrid.Commit(hull, true)   -- (no building: the StarCore core stays, sv_hull.lua)

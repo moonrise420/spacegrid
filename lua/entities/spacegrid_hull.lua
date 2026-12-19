@@ -20,12 +20,15 @@ end
 function ENT:Initialize()
 	if SERVER then
 		self:SetModel(ROOT_MODEL)
+		-- (what moves where it is made keeps its motion when it is frozen: sv_hull.lua KeepMotion)
+		local giveBack = SpaceGrid.KeepMotion and SpaceGrid.KeepMotion(self, Vector(-4, -4, -4), Vector(4, 4, 4))
 		self:PhysicsInitBox(Vector(-4, -4, -4), Vector(4, 4, 4))
 		self:SetMoveType(MOVETYPE_VPHYSICS)
 		self:SetSolid(SOLID_VPHYSICS)
 		self:SetUseType(SIMPLE_USE)
 		local phys = self:GetPhysicsObject()
 		if IsValid(phys) then phys:EnableMotion(false) end   -- a new hull is frozen: building stays calm
+		if giveBack then giveBack() end
 		self.SG = self.SG or SpaceGrid.NewState()
 		if self.SGDupe and self.SG.count == 0 then self:SGLoad(self.SGDupe) end
 	else
@@ -44,6 +47,8 @@ function ENT:SGRebuild()
 	-- (server: how the ship moved - its keel's body, or its own before it had a keel; a ship that StarCore flies has no
 	-- gravity: it must not start to sink when a part is added)
 	local state = SERVER and SpaceGrid.KeelState and SpaceGrid.KeelState(self) or nil
+	-- (what moves where the new body is made keeps its motion when it is frozen: sv_hull.lua KeepMotion)
+	local giveBack = SERVER and SpaceGrid.KeepMotion and SpaceGrid.KeepMotion(self, mn, mx)
 	local ok = self:PhysicsInitMultiConvex(conv, "metal")
 	self.SGPhysOk = ok
 	if SERVER then
@@ -60,6 +65,7 @@ function ENT:SGRebuild()
 			-- falls and lands (sv_keel.lua). A frozen body is the one thing the physics' pair lists never count.
 			phys:SetMass(math.Clamp(mass, 1, 50000))
 			phys:EnableMotion(false)
+			if giveBack then giveBack() end
 			self.StarCoreFollower = true   -- (StarCore moves the keel, not this)
 			SpaceGrid.SyncKeel(self, state, mass)
 		else
@@ -82,10 +88,21 @@ if SERVER then
 	end
 
 	-- the part list as plain data (duplicator, saves)
+	-- (the keys a surface's paint is saved under: colour, texture, size; o and i as since the first paint)
+	local function paintKeys(s) return "p" .. s, "p" .. s .. "t", s == "i" and "pis" or ("p" .. s .. "s2") end
+
 	function ENT:SGSave()
 		local out = {}
 		for _, p in pairs(self.SG.parts) do
-			out[#out + 1] = { t = p.t, x = p.pos.x, y = p.pos.y, z = p.pos.z, p = p.ang.p, w = p.ang.y, r = p.ang.r }
+			local d = { t = p.t, x = p.pos.x, y = p.pos.y, z = p.pos.z, p = p.ang.p, w = p.ang.y, r = p.ang.r }
+			if p.paint then   -- (its paint, sh_paint.lua)
+				local q = p.paint
+				for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+					local kc, kt, kz = paintKeys(s)
+					d[kc], d[kt], d[kz] = q[s], q[s .. "t"], q[s .. "s"]
+				end
+			end
+			out[#out + 1] = d
 		end
 		return out
 	end
@@ -93,7 +110,15 @@ if SERVER then
 	function ENT:SGLoad(list)
 		self.SG = SpaceGrid.NewState()
 		for _, d in ipairs(list or {}) do
-			if SpaceGrid.Parts[d.t] then SpaceGrid.StateAdd(self.SG, d.t, Vector(d.x, d.y, d.z), Angle(d.p, d.w, d.r)) end
+			if SpaceGrid.Parts[d.t] then
+				local q = {}
+				for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+					local kc, kt, kz = paintKeys(s)
+					q[s], q[s .. "t"], q[s .. "s"] = tonumber(d[kc]), d[kt], tonumber(d[kz])
+				end
+				local paint = SpaceGrid.PaintNorm(q)
+				SpaceGrid.StateAdd(self.SG, d.t, Vector(d.x, d.y, d.z), Angle(d.p, d.w, d.r), nil, paint)
+			end
 		end
 		for _, k in ipairs(self.SGDupeOpen or {}) do self.SG.open[k] = true end   -- (the ends that were opened by hand)
 		self.SGDupeOpen = nil

@@ -53,7 +53,17 @@ end
 
 -- StarCore finds a ship's seats as the children of its parts - and the game lists none for a hull (measured
 -- hull:GetChildren() is empty although every seat's parent is the hull). So the seats are handed to the core as
--- StarCore's tool hands it loose parts: core.ExtraParts.
+-- StarCore's tool hands it loose parts: core.ExtraParts. The
+-- kit's own guns (sv_devices.lua, sh_weapons.lua) are handed over the same way: StarCore's fire control drives them.
+local function giveGuns(hull, core)
+	core.ExtraParts = core.ExtraParts or {}
+	local kinds = SpaceGrid.Weapons and SpaceGrid.Weapons.Kinds or {}
+	for _, g in pairs(hull.SGDevices or {}) do
+		for _, e in ipairs(g) do
+			if IsValid(e) and (kinds[e:GetClass()] or e.SGShipWeapon) then core.ExtraParts[e] = true end   -- (SGShipWeapon: the rack, lance, harpoon ...)
+		end
+	end
+end
 local function giveSeats(hull, core)
 	core.ExtraParts = core.ExtraParts or {}
 	core.ExtraParts[hull] = true   -- (the core is welded to the keel; the ship one sees is a part of the ship too)
@@ -62,6 +72,7 @@ local function giveSeats(hull, core)
 			if IsValid(s) then core.ExtraParts[s] = true end
 		end
 	end
+	giveGuns(hull, core)
 end
 
 -- The automatic core exists only while somebody flies the ship: it is made when a player sits down at a pilot
@@ -105,7 +116,7 @@ function SpaceGrid.SyncCore(hull)
 	local core = SpaceGrid.CoreOf(hull)
 	if IsValid(core) then
 		core:SetNWEntity("starcore_walk_on", hull)
-		if core.SGAuto then giveSeats(hull, core) end
+		if core.SGAuto then giveSeats(hull, core) else giveGuns(hull, core) end
 		core.NextScan = 0     -- (it looks at the changed ship again right away)
 	end
 end
@@ -245,6 +256,10 @@ hook.Add("StarCore.Event", "SpaceGrid.Wreck", function(core, ev)
 	for _, e in ipairs(core.Parts or {}) do
 		if IsValid(e) and e.SpaceGridHull and not e.SGWreck then
 			e.SGWreck = true
+			-- the ship is one body: StarCore lets it fall as it is instead of throwing and spinning it like a loose
+			-- part (it was flung 270-460 units and lay on its side or back; test wreckfall)
+			e.StarCoreWreckDrop = true
+			if IsValid(e.SGKeel) then e.SGKeel.StarCoreWreckDrop = true end
 			e:SetNWBool("SGWreck", true)
 			e:SetNWFloat("SGWreckAt", CurTime())
 			local snd = CreateSound(e, "ambient/fire/fire_big_loop1.wav")

@@ -1,6 +1,8 @@
 -- SpaceGrid: the devices of furnished pieces. A part whose data has `devices = { { class, pos, yaw, w, h }, ... }`
 -- (an entity class, its middle in part space, the way it faces, its size) gets these entities; they ride on the
 -- ship and go with the part, as doors and seats do. So far: spacegrid_nav, the navigation console's screen.
+-- An entry may carry a kind (one entity class for several parts: the pod docks, the landing guide's pieces): the
+-- entity finds it as e.SGKind, already in its Initialize.
 
 -- make the devices of a hull match its parts (called by SpaceGrid.Commit)
 function SpaceGrid.SyncDevices(hull)
@@ -27,9 +29,11 @@ function SpaceGrid.SyncDevices(hull)
 					if e.SetTall then e:SetTall(dd.h or 32) end
 					e:SetPos(hull:LocalToWorld(lpos))
 					e:SetAngles(hull:LocalToWorldAngles(lang))
+					if dd.kind ~= nil then e.SGKind = dd.kind end   -- (nil would wipe a class's own SGKind method: the guns')
 					e:Spawn()
 					e:SetParent(hull)
 					e.SGPart = part
+					e:SetNWInt("SGPid", pid)   -- (the client paints it like its part: sh_paint.lua PaintDevices)
 					if IsValid(hull.SGOwner) and e.CPPISetOwner then e:CPPISetOwner(hull.SGOwner) end
 					hull:DeleteOnRemove(e)
 					g[#g + 1] = e

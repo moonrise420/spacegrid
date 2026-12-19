@@ -321,6 +321,7 @@ function TOOL:LeftClick(tr)
 		if not mayTouch(ply, hull) then return false end
 		part = SpaceGrid.AddPart(hull, typ, t.lpos, t.lang)
 		if not part then return false end
+		if SpaceGrid.PaintInherit then SpaceGrid.PaintInherit(hull, part) end   -- (the paint of the part it snaps on, sh_paint.lua)
 		SpaceGrid.Commit(hull)
 	else
 		if not gamemode.Call("PlayerSpawnSENT", ply, "spacegrid_hull") then return false end
@@ -554,6 +555,8 @@ end
 
 function TOOL.BuildCPanel(panel)
 	panel:Help(SpaceGrid.T("panel.help"))
+	local pb = panel:Button(SpaceGrid.T("paint.to_paint"))   -- (the paint tool, spacegrid_paint.lua)
+	pb.DoClick = function() spawnmenu.ActivateTool("spacegrid_paint") end
 	panel:Help(SpaceGrid.T("panel.outside"))
 	panel:CheckBox(SpaceGrid.T("panel.join"), "spacegrid_build_join")
 	panel:ControlHelp(SpaceGrid.T("panel.join_help"))

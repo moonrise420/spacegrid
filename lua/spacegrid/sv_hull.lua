@@ -89,6 +89,40 @@ local function dropSolvers(hull, npcs)
 	end)
 end
 
+-- A hull's new body is made where things already are (a cut: inside the old ship's keel, which still has the whole ship's
+-- shape; a seat or a jeep standing on the seam), and when the game froze it, it shoved every moving body it was made in
+-- out of it in the same moment: the front half of a ship cut in flight shot away at 3333 with a spin of 70 deg/s, a
+-- chair on the seam at 3300 (tests hunt_cutback, hunt_cutcar). So each moving body in the new body's box keeps the motion
+-- it had; who stands in a new wall is moved out of it the normal way (freePlayers, below). Returns a
+-- function that gives them their motion back.
+function SpaceGrid.KeepMotion(hull, mn, mx, pad)
+	local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+	for n = 0, 7 do
+		local c = hull:LocalToWorld(Vector(bit.band(n, 1) > 0 and mx.x or mn.x, bit.band(n, 2) > 0 and mx.y or mn.y, bit.band(n, 4) > 0 and mx.z or mn.z))
+		lo = Vector(math.min(lo.x, c.x), math.min(lo.y, c.y), math.min(lo.z, c.z))
+		hi = Vector(math.max(hi.x, c.x), math.max(hi.y, c.y), math.max(hi.z, c.z))
+	end
+	pad = Vector(pad or 16, pad or 16, pad or 16)
+	local kept = {}
+	for _, e in ipairs(ents.FindInBox(lo - pad, hi + pad)) do
+		if e ~= hull and not e:IsPlayer() and not e:IsNPC() then
+			for i = 0, e:GetPhysicsObjectCount() - 1 do
+				local p = e:GetPhysicsObjectNum(i)
+				if IsValid(p) and p:IsMotionEnabled() then kept[#kept + 1] = { p, p:GetVelocity(), p:GetAngleVelocity() } end
+			end
+		end
+	end
+	return function()
+		for _, k in ipairs(kept) do
+			local p = k[1]
+			if IsValid(p) and p:IsMotionEnabled() then
+				p:SetVelocity(k[2])
+				p:AddAngleVelocity(k[3] - p:GetAngleVelocity())
+			end
+		end
+	end
+end
+
 local function freePlayers(hull, added)
 	if not IsValid(hull) or not hull.SG then return end
 	local ends = SpaceGrid.StateEnds(hull.SG)   -- (fresh: the list of the last change is older than this body)
@@ -247,6 +281,7 @@ function SpaceGrid.Commit(hull, keepCore)
 	if SpaceGrid.SyncDevices then SpaceGrid.SyncDevices(hull) end -- furnished pieces get their devices (sv_devices.lua)
 	if SpaceGrid.SyncCore then SpaceGrid.SyncCore(hull) end     -- a ship with a pilot seat flies with StarCore (sv_flight.lua)
 	hull.SGAirCache = nil                                       -- its rooms are other rooms now (sv_air.lua)
+	if SpaceGrid.Breach then SpaceGrid.Breach.Check(hull) end   -- holes of parts that are gone go too (sv_breach.lua)
 	return ok
 end
 
@@ -257,11 +292,12 @@ local function writeOpen(hull)
 	for _, k in ipairs(keys) do net.WriteString(k) end
 end
 
-local function writePart(p)
+local function writePart(p, pal)
 	net.WriteUInt(SpaceGrid.PartNum[p.t], 12)
 	net.WriteUInt(p.id, 16)
 	net.WriteInt(p.pos.x, 16); net.WriteInt(p.pos.y, 16); net.WriteInt(p.pos.z, 16)
 	net.WriteUInt(math.Round(p.ang.p / 90) % 4, 2); net.WriteUInt(math.Round(p.ang.y / 90) % 4, 2); net.WriteUInt(math.Round(p.ang.r / 90) % 4, 2)
+	SpaceGrid.WritePaint(p.paint, pal)   -- (sh_paint.lua: one bit when unpainted; a texture = its number in the palette)
 end
 
 -- the changes of one Commit, in order: a part table = added, a number = that part id taken off. A client applies
@@ -271,13 +307,16 @@ function SpaceGrid.SendDelta(hull, log)
 	net.WriteUInt(hull:EntIndex(), 16)
 	net.WriteUInt(hull:GetSGRev(), 32)
 	net.WriteUInt(#log, 8)
+	local added = {}
+	for _, e in ipairs(log) do if not isnumber(e) then added[#added + 1] = e end end
+	local pal = SpaceGrid.PaintWritePalette(added)   -- (the textures of these parts, each name once)
 	for _, e in ipairs(log) do
 		if isnumber(e) then
 			net.WriteBool(false)
 			net.WriteUInt(e, 16)
 		else
 			net.WriteBool(true)
-			writePart(e)
+			writePart(e, pal)
 		end
 	end
 	writeOpen(hull)
@@ -298,8 +337,9 @@ function SpaceGrid.SendHull(hull, ply)
 		net.WriteUInt(total, 16)
 		net.WriteUInt(at, 16)
 		net.WriteUInt(n, 16)
+		local pal = SpaceGrid.PaintWritePalette(list, at, at + n - 1)
 		for i = at, at + n - 1 do
-			writePart(list[i])
+			writePart(list[i], pal)
 		end
 		writeOpen(hull)
 		if ply then net.Send(ply) else net.Broadcast() end
@@ -380,12 +420,13 @@ local function splitOff(hull, pids)
 	local n = SpaceGrid.CreateHull(wpos, wang, hull.SGOwner)
 	if not IsValid(n) then return nil end
 	n.SGCutOf = { hull = hull, pos = Vector(first.pos), ang = Angle(first.ang) }   -- (where it sat: SpaceGrid.UndoCut)
-	local list = {}
+	local list, newId = {}, {}
 	for _, pid in ipairs(pids) do
 		local p = hull.SG.parts[pid]
 		list[#list + 1] = p
 		local lp, la = WorldToLocal(p.pos, p.ang, first.pos, first.ang)
-		SpaceGrid.StateAdd(n.SG, p.t, SpaceGrid.SnapPos(lp), SpaceGrid.Snap90(la))
+		local np = SpaceGrid.StateAdd(n.SG, p.t, SpaceGrid.SnapPos(lp), SpaceGrid.Snap90(la), nil, p.paint)
+		if istable(np) then newId[pid] = np.id end
 	end
 	n.SG.open = n.SG.open or {}
 	carryOpen(hull.SG, list, function(v) return (WorldToLocal(v, angle_zero, first.pos, first.ang)) end, n.SG.open)
@@ -437,6 +478,8 @@ local function splitOff(hull, pids)
 	if SpaceGrid.WillPark and SpaceGrid.WillPark(hull) then frozen, vel = true, nil end
 	for _, oh in ipairs(unstow) do if SpaceGrid.StowRelease then SpaceGrid.StowRelease(hull, oh, vel) end end
 	SpaceGrid.Commit(n)
+	-- the holes in the cut-off parts go with them (sv_breach.lua; the old ship drops them at its Commit)
+	if SpaceGrid.Breach and SpaceGrid.Breach.Carry then SpaceGrid.Breach.Carry(hull, n, newId, first.pos, first.ang) end
 	-- (welded a moment later, held still until then: welded in the tick the new body was made, the crate was crushed
 	-- by its own ship as soon as it flew -; a weld to a hull that stood a while held)
 	if #mine > 0 then
@@ -593,12 +636,12 @@ function SpaceGrid.MergeAt(a, b, opos, oang)
 		local lp, la = LocalToWorld(p.pos, p.ang, opos, oang)
 		lp, la = SpaceGrid.SnapPos(lp), SpaceGrid.Snap90(la)
 		if SpaceGrid.StateOverlap(b.SG, SpaceGrid.Parts[p.t], lp, la) then return false, "no room" end
-		moved[#moved + 1] = { p.t, lp, la }
+		moved[#moved + 1] = { p.t, lp, la, p.paint }
 		list[#list + 1] = p
 	end
 	local pids = {}
 	for _, m in ipairs(moved) do
-		local np = SpaceGrid.StateAdd(b.SG, m[1], m[2], m[3])
+		local np = SpaceGrid.StateAdd(b.SG, m[1], m[2], m[3], nil, m[4])
 		if np then pids[#pids + 1] = np.id end
 	end
 	b.SG.open = b.SG.open or {}

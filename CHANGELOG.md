@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.4.0
+**Paint**
+- New Paint tool (Build category, or hold C and right-click a part): colour, any texture of the game, or both.
+- Outside plates, inside walls, ceilings and floors can be painted apart, or all at once with "Same look everywhere".
+- Paint is saved, duplicated and kept when a ship is cut or joined. Weapons and devices take their part's paint on their hull plates.
+
+**Weapons**
+- The pulse turret, light twin gun and rail cannon really fire now.
+- New: pulse turrets S and L, rail battery, point defence, missile rack, mine layer, spinal lance (built from parts), phase torpedo launcher, grapple harpoon and boarding tube.
+- Fired by the pilot, StarCore's gunners or Wire. Server settings to limit them.
+
+**Shields, damage and escape**
+- Shield modules raise one bubble round the whole ship (needs Ascension Gates).
+- Heavy hits tear holes in the hull and the room loses its air; holes can be welded shut.
+- Escape pods: capsule, lifeboat and drop pod.
+- Landing guide hangar: chasing lights, and a tractor pulls the ship onto the pad.
+
+**Changed**
+- A destroyed ship falls and lies where it lands instead of being flung and tumbling; one shot down in flight keeps its speed as it falls.
+- A ship too big for a Stargate's opening meets its ring instead of flying through it.
+
+**Fixed**
+- Cutting a moving ship no longer flings a half away, and cut halves no longer pass through each other or bounce apart.
+- No more flicker on outside parts where two faces lay on one plane.
+
 ## 0.3.2
 **Fixed**
 - Bombs exploding inside a ship no longer crash the game.

@@ -80,10 +80,8 @@ function SpaceGrid.ModelSweepPause(p) paused = p and true or false end
 function SpaceGrid.OwnedCount() return #list end
 
 -- one model per part, hanging on the hull (the engine culls and lights them one by one)
--- the model of one part: made, moved or (the part is gone) removed
-local function syncPart(hull, pid)
-	-- a touched part's block stops being a merged mesh (cl_mesh.lua)
-	if SpaceGrid.MeshTouch then SpaceGrid.MeshTouch(hull, pid) end
+-- the model of one part: made, moved or (the part is gone) removed; in its paint (sh_paint.lua)
+local function syncModel(hull, pid)
 	local models = hull.SGModels
 	local p = hull.SG.parts[pid]
 	local m = models[pid]
@@ -105,10 +103,17 @@ local function syncPart(hull, pid)
 	m:SetLocalAngles(p.ang)
 	SpaceGrid.OwnModel(m, hull, models, pid, p.pos, p.ang)
 	if def.skin then m:SetSkin(def.skin) end
+	if SpaceGrid.PaintModel then SpaceGrid.PaintModel(m, SpaceGrid.PartPaint(hull, pid)) end
 	m:SetNoDraw(hull:IsDormant())
+end
+local function syncPart(hull, pid)
+	-- a touched part's block stops being a merged mesh (cl_mesh.lua)
+	if SpaceGrid.MeshTouch then SpaceGrid.MeshTouch(hull, pid) end
+	syncModel(hull, pid)
 end
 
 SpaceGrid.SyncPart = syncPart
+SpaceGrid.SyncPartModel = syncModel   -- (the model only, the merged mesh left as it is: cl_mesh.lua)
 
 -- the end walls (sh_core.lua, StateEnds): one end cap model each, hanging on the hull
 local function syncEnds(hull)
@@ -135,6 +140,8 @@ local function syncEnds(hull)
 				SpaceGrid.OwnModel(m, hull, have, key, e.pos, e.ang)
 			end
 		end
+		-- an end wall in the paint of the part it closes
+		if SpaceGrid.PaintModel and IsValid(have[key]) then SpaceGrid.PaintModel(have[key], SpaceGrid.PartPaint(hull, e.part)) end
 	end
 end
 SpaceGrid.SyncEnds = syncEnds
@@ -150,7 +157,7 @@ local function apply(hull, rev, parts, open)
 	local t0 = SysTime()
 	local st = SpaceGrid.NewState()
 	for _, p in ipairs(parts) do
-		if SpaceGrid.Parts[p[1]] then SpaceGrid.StateAdd(st, p[1], p[3], p[4], p[2]) end
+		if SpaceGrid.Parts[p[1]] then SpaceGrid.StateAdd(st, p[1], p[3], p[4], p[2], p[5]) end
 	end
 	st.open = open or {}
 	hull.SG = st
@@ -168,11 +175,11 @@ local function readOpen()
 	return set
 end
 
-local function readPart()
+local function readPart(pal)
 	local num, pid = net.ReadUInt(12), net.ReadUInt(16)
 	local x, y, z = net.ReadInt(16), net.ReadInt(16), net.ReadInt(16)
 	local p, w, r = net.ReadUInt(2), net.ReadUInt(2), net.ReadUInt(2)
-	return { SpaceGrid.PartIds[num], pid, Vector(x, y, z), Angle(p * 90, w * 90, r * 90) }
+	return { SpaceGrid.PartIds[num], pid, Vector(x, y, z), Angle(p * 90, w * 90, r * 90), SpaceGrid.ReadPaint(pal) }
 end
 
 -- a few changes to a hull whose list is here already: only those parts and their models are touched (the body is
@@ -181,8 +188,9 @@ end
 net.Receive("SpaceGrid.Delta", function()
 	local idx, rev, n = net.ReadUInt(16), net.ReadUInt(32), net.ReadUInt(8)
 	local ops = {}
+	local pal = SpaceGrid.PaintReadPalette()
 	for i = 1, n do
-		if net.ReadBool() then ops[i] = readPart() else ops[i] = net.ReadUInt(16) end
+		if net.ReadBool() then ops[i] = readPart(pal) else ops[i] = net.ReadUInt(16) end
 	end
 	local open = readOpen()
 	local hull = Entity(idx)
@@ -194,7 +202,7 @@ net.Receive("SpaceGrid.Delta", function()
 			SpaceGrid.StateRemove(st, op)
 			touched[op] = true
 		elseif SpaceGrid.Parts[op[1]] then
-			SpaceGrid.StateAdd(st, op[1], op[3], op[4], op[2])
+			SpaceGrid.StateAdd(st, op[1], op[3], op[4], op[2], op[5])
 			touched[op[2]] = true
 		end
 	end
@@ -212,8 +220,9 @@ net.Receive("SpaceGrid.Hull", function()
 	local idx, rev, total, at, n = net.ReadUInt(16), net.ReadUInt(32), net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
 	local got = pending[idx]
 	if not got or got.rev ~= rev then got = { rev = rev, total = total, parts = {} }; pending[idx] = got end
+	local pal = SpaceGrid.PaintReadPalette()
 	for i = at, at + n - 1 do
-		got.parts[i] = readPart()
+		got.parts[i] = readPart(pal)
 	end
 	got.open = readOpen()
 	if #got.parts < total then return end

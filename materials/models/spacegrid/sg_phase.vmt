@@ -1,0 +1,6 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/spacegrid/sg_phase"
+	"$selfillum" "1"
+	"$selfillumtint" "[1.7 1.7 1.7]"
+}

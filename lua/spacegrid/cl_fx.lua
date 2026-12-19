@@ -28,8 +28,10 @@ local function nozzles(hull)
 	return list
 end
 
-hook.Add("PostDrawTranslucentRenderables", "SpaceGrid.Glow", function(_, sky)
-	if sky or not cv:GetBool() then return end
+-- (skips the depth pass and the 3D skybox's own pass - the same test cl_breach.lua uses; suite glowsky measured the
+-- arguments on gm_flatgrass and sb_gooniverse_v4: the jets show in the main view on both)
+hook.Add("PostDrawTranslucentRenderables", "SpaceGrid.Glow", function(depth, _, sky3d)
+	if depth or sky3d or not cv:GetBool() then return end
 	local eye, now = EyePos(), RealTime()
 	for _, hull in ipairs(ents.FindByClass("spacegrid_hull")) do
 		if hull.SG and not hull:IsDormant() and hull:GetPos():DistToSqr(eye) < RANGE * RANGE then

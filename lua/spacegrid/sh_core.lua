@@ -174,13 +174,14 @@ function SpaceGrid.StateOverlap(st, def, pos, ang, ignore)
 end
 
 -- add a part; every port of it that meets a fitting free port of the hull is joined. Returns the part, or nil + why.
-function SpaceGrid.StateAdd(st, typ, pos, ang, pid)
+-- paint: the part's paint (sh_paint.lua), or nil
+function SpaceGrid.StateAdd(st, typ, pos, ang, pid, paint)
 	local def = SpaceGrid.Parts[typ]
 	if not def then return nil, "unknown part" end
 	if st.count >= SpaceGrid.MaxParts then return nil, "hull is full" end
 	pid = pid or st.nextId
 	if st.parts[pid] then return nil, "id taken" end
-	local part = { id = pid, t = typ, pos = pos, ang = ang, links = {} }
+	local part = { id = pid, t = typ, pos = pos, ang = ang, links = {}, paint = SpaceGrid.PaintNorm and SpaceGrid.PaintNorm(paint) or nil }
 	part.mn, part.mx = partBounds(def, pos, ang)
 	part.ports = SpaceGrid.PortFrames(def, pos, ang)
 	for i, f in ipairs(part.ports) do

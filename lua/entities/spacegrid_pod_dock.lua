@@ -1,0 +1,372 @@
+-- SpaceGrid: an escape pod dock - the capsule collar (part o_pod_capsule), the lifeboat dock (o_pod_lifeboat) or the drop
+-- pod cradle (o_pod_drop); e.SGKind = "capsule" / "lifeboat" / "drop" (the part's devices entry). It belongs to a part
+-- of a hull (lua/spacegrid/sv_devices.lua makes and removes it with the part) and rides on the ship; its pod is an
+-- entity of its own (spacegrid_pod.lua) that sits in the dock until it is launched.
+-- Boarding: E from inside the ship on the wall (or floor, roof) where the dock sits - or on the pod from outside - seats
+-- the player in the pod's first free seat (capsule 1, lifeboat 4, drop pod 2). Getting up while docked puts him back
+-- inside the ship.
+-- Launch: the seated player's Jump key (the screen shows "Launch: <key>"), or Wire Launch. The capsule's four claws /
+-- the lifeboat's four jaws swing open, the pod leaves (spacegrid_pod.lua). The ship destroyed (StarCore's "destroyed",
+-- the hull a wreck) while someone sits in a docked pod: it is launched at once and its sitters cannot be harmed for a
+-- few seconds (spacegrid_pod_autolaunch). The dock stays empty until a new pod comes after spacegrid_pod_return seconds,
+-- or at once on E at the empty dock (not on a wreck).
+-- Wiremod: input Launch; outputs Docked (a pod sits in the dock), Seated (players in it).
+AddCSLuaFile()
+
+ENT.Type = "anim"
+ENT.Base = "base_anim"
+ENT.PrintName = "SpaceGrid Escape Pod Dock"
+ENT.Author = "SpaceGrid"
+ENT.Spawnable = false
+ENT.DoNotDuplicate = true      -- a pasted hull makes its devices itself
+ENT.PhysgunDisabled = true
+ENT.SpaceGridDoor = true       -- for the build tool and the Remover it stands for its ship, as a door does
+ENT.SGShipWeapon = false       -- not a gun: StarCore's fire control leaves it alone
+ENT.RenderGroup = RENDERGROUP_OPAQUE
+
+-- the moving pieces (contract.md section 4): hinge, the way the piece's outside faces when shut; open by OPEN deg
+local CLAW_MODEL = "models/spacegrid/w_pod_claw.mdl"
+local JAW_MODEL = "models/spacegrid/w_pod_jaw.mdl"
+local PIECES = {
+	capsule = { model = CLAW_MODEL, open = 40, list = {
+		{ Vector(5, 0, 27.15), Vector(0, 0, 1) }, { Vector(5, -27.15, 0), Vector(0, -1, 0) },
+		{ Vector(5, 0, -27.15), Vector(0, 0, -1) }, { Vector(5, 27.15, 0), Vector(0, 1, 0) } } },
+	lifeboat = { model = JAW_MODEL, open = 38, list = {
+		{ Vector(5, 20, 35.75), Vector(0, 0, 1) }, { Vector(5, 108, 35.75), Vector(0, 0, 1) },
+		{ Vector(5, 20, -35.75), Vector(0, 0, -1) }, { Vector(5, 108, -35.75), Vector(0, 0, -1) } } },
+}
+local OPEN_T = 0.35     -- seconds for claws / jaws to swing open or shut
+local SLIDE_T = 1.2     -- a new pod slides into its dock
+local SLIDE_D = 60
+
+local function kinds() return SpaceGrid.Pod and SpaceGrid.Pod.Kinds or {} end
+
+function ENT:SetupDataTables()
+	self:NetworkVar("String", 0, "Kind")
+	self:NetworkVar("Bool", 0, "Open")
+	self:NetworkVar("Float", 0, "OpenT")
+	self:NetworkVar("Entity", 0, "Pod")
+end
+
+-- how far open the claws / jaws are now: 0 shut .. 1 open
+function ENT:SGOpenF(now)
+	local d = math.Clamp(((now or CurTime()) - self:GetOpenT()) / OPEN_T, 0, 1)
+	return self:GetOpen() and d or 1 - d
+end
+
+function ENT:Initialize()
+	self:EnableCustomCollisions(true)
+	if SERVER then
+		local kind = kinds()[self.SGKind or ""] and self.SGKind or "capsule"
+		self:SetKind(kind)
+		self:SetModel(CLAW_MODEL)
+		self:SetMoveType(MOVETYPE_NONE)
+		self:SetSolid(SOLID_OBB)
+		self:DrawShadow(false)
+		local K = kinds()[kind]
+		-- (from just inside the wall to the docked pod's front: E from inside, E on the pod, the Wire tool)
+		if K then self:SetCollisionBounds(K.rays[1], K.rays[2]) end
+		self:SetUseType(SIMPLE_USE)
+		self:SetOpenT(-10)
+		self.SGLaunchWas = false
+		if WireLib then
+			self.Inputs = WireLib.CreateInputs(self, { "Launch" })
+			self.Outputs = WireLib.CreateOutputs(self, { "Docked", "Seated" })
+		end
+		self:NextThink(CurTime())
+	end
+end
+
+-- rays only (the Use key, the Wire tool): nobody bumps into it, the part's own box is the solid one
+function ENT:TestCollision(start, delta, isbox, extents)
+	if isbox then return end
+	local mn, mx = self:GetCollisionBounds()
+	return SpaceGrid.BoxHit(self, start, delta, isbox, extents, mn, mx)
+end
+
+if SERVER then
+	local cvAuto = CreateConVar("spacegrid_pod_autolaunch", "1", FCVAR_ARCHIVE, "SpaceGrid: escape pods with someone in them launch by themselves when their ship is destroyed (1) or not (0)", 0, 1)
+	local cvReturn = CreateConVar("spacegrid_pod_return", "60", FCVAR_ARCHIVE, "SpaceGrid: seconds until a launched escape pod's dock gets a new pod", 0, 3600)
+	local cvMax = CreateConVar("spacegrid_pod_max", "8", FCVAR_ARCHIVE, "SpaceGrid: launched escape pods a player may have at once (the oldest empty one goes)", 1, 100)
+	local SAFE = 5          -- seconds nothing harms who was launched out of a destroyed ship
+
+	-- StarCore: the Launch input is no ship weapon's
+	local function register()
+		if StarCore and StarCore.NotShipWeapon then StarCore.NotShipWeapon.spacegrid_pod_dock = true end
+	end
+	hook.Add("InitPostEntity", "SpaceGrid.PodDock", register)
+	timer.Simple(0, register)
+
+	function ENT:SGKindData() return kinds()[self:GetKind()] end
+
+	local function sounds() return SpaceGrid.Sounds and SpaceGrid.Sounds.pod end
+
+	function ENT:SGSetOpen(on)
+		if self:GetOpen() == on then return end
+		local snd = sounds()
+		if on and snd then SpaceGrid.Play(self, snd.claws, 70, 0.6) end   -- (shutting: nothing picked)
+		local now = CurTime()
+		local f = self:SGOpenF(now)
+		self:SetOpenT(now - (on and f or (1 - f)) * OPEN_T)
+		self:SetOpen(on)
+	end
+
+	-- the docked pod (nil while it is away or still sliding in)
+	function ENT:SGDocked()
+		local pod = self:GetPod()
+		if IsValid(pod) and pod:GetState() == SpaceGrid.Pod.DOCKED and not self.SGSlideAt then return pod end
+	end
+
+	-- the owner's launched pods beyond the server's number: the oldest empty one goes
+	local function makeRoom(owner)
+		if not IsValid(owner) then return true end
+		local mine = {}
+		for _, p in ipairs(SpaceGrid.Pod.Live or {}) do
+			if IsValid(p) and p.SGOwner == owner then mine[#mine + 1] = p end
+		end
+		if #mine < cvMax:GetInt() then return true end
+		for _, p in ipairs(mine) do
+			if p:SGSeated() == 0 then p:Remove() return true end
+		end
+		return false
+	end
+
+	-- a pod into the dock (slide: it comes from outside and the claws shut behind it)
+	function ENT:SGSpawnPod(slide)
+		local hull = self:GetParent()
+		if IsValid(hull) and hull.SGWreck then return end
+		local K = self:SGKindData()
+		if not K or IsValid(self:GetPod()) then return end
+		local owner = IsValid(hull) and hull.SGOwner or (self.CPPIGetOwner and self:CPPIGetOwner())
+		if slide and not makeRoom(owner) then return end
+		local e = ents.Create("spacegrid_pod")
+		if not IsValid(e) then return end
+		e.SGKind = self:GetKind()
+		local lp = slide and (K.dock + K.out * SLIDE_D) or K.dock
+		e:SetPos(self:LocalToWorld(lp))
+		e:SetAngles(self:LocalToWorldAngles(K.dockAng))
+		e:Spawn()
+		e:SetParent(self)
+		e:SetLocalPos(lp)
+		e:SetLocalAngles(K.dockAng)
+		e.SGDock = self
+		if IsValid(owner) and e.CPPISetOwner then e:CPPISetOwner(owner) end
+		self:DeleteOnRemove(e)
+		self:SetPod(e)
+		self.SGReturnAt = nil
+		if slide then
+			self.SGSlideAt = CurTime()
+			self:SGSetOpen(true)
+		else
+			self:SGSetOpen(false)
+		end
+		self:NextThink(CurTime())
+	end
+
+	-- launch the docked pod: claws open, then it goes (auto: at once - the ship is blowing up)
+	function ENT:SGLaunch(auto)
+		local pod = self:SGDocked()
+		if not pod or self.SGReleaseAt then return false end
+		self:SGSetOpen(true)
+		if auto then
+			self:SGRelease()
+		else
+			self.SGReleaseAt = CurTime() + OPEN_T
+			self:NextThink(CurTime())
+		end
+		return true
+	end
+
+	function ENT:SGRelease()
+		self.SGReleaseAt = nil
+		local pod = self:GetPod()
+		if not IsValid(pod) or pod:GetState() ~= SpaceGrid.Pod.DOCKED then return end
+		local K = self:SGKindData()
+		local now = CurTime()
+		self:DontDeleteOnRemove(pod)
+		pod:SGRelease(self)
+		self:SetPod(NULL)
+		self.SGLaunchedAt = now
+		self.SGReturnAt = now + cvReturn:GetFloat()
+		self.SGCloseAt = now + 1.5
+		local fx = EffectData()
+		fx:SetOrigin(self:LocalToWorld(K.kind == "lifeboat" and Vector(14, 64, 0) or Vector(10, 0, 0)))
+		fx:SetNormal(self:GetForward())
+		fx:SetScale(K.mass > 200 and 1.5 or 1)
+		util.Effect("spacegrid_pod_launch", fx, true, true)
+		local snd = sounds()
+		if snd then SpaceGrid.Play(fx:GetOrigin(), snd.launch, 90, 0.9) end
+	end
+
+	local function dropFrom(list, set)
+		if not istable(list) then return end
+		for i = #list, 1, -1 do if set[list[i]] then table.remove(list, i) end end
+	end
+
+	-- the ship is destroyed: a pod with someone in it leaves at once, its sitters safe for a moment
+	function ENT:SGAutoLaunch(core)
+		if not cvAuto:GetBool() then return end
+		local pod = self:GetPod()
+		if not (IsValid(pod) and pod:GetState() == SpaceGrid.Pod.DOCKED) or pod:SGSeated() == 0 then return end
+		local now = CurTime()
+		pod.SGSafeUntil = now + SAFE
+		local mine = { [pod] = true }
+		for _, s in ipairs(pod.SGSeats or {}) do
+			mine[s] = true
+			local ply = IsValid(s) and s:GetDriver()
+			-- (StarCore kills who is aboard a destroyed ship unless he cannot be harmed: for a few seconds he cannot)
+			if IsValid(ply) and ply:IsPlayer() and not ply:HasGodMode() then
+				ply:GodEnable()
+				ply.SGPodGod = now + SAFE
+				timer.Simple(SAFE, function()
+					if IsValid(ply) and ply.SGPodGod and CurTime() >= ply.SGPodGod - 0.05 then
+						ply.SGPodGod = nil
+						ply:GodDisable()
+					end
+				end)
+			end
+		end
+		-- (not part of the dying ship: StarCore must not throw, burn or empty it)
+		if core then
+			for _, key in ipairs({ "Parts", "Seats", "PhysParts" }) do dropFrom(core[key], mine) end
+			core.Excluded = core.Excluded or {}
+			for e in pairs(mine) do core.Excluded[e] = true end
+		end
+		self.SGReleaseAt = nil
+		self.SGSlideAt = nil
+		self:SGLaunch(true)
+	end
+
+	function ENT:TriggerInput(name, value)
+		if name ~= "Launch" then return end
+		local on = (tonumber(value) or 0) ~= 0
+		if on and not self.SGLaunchWas then self:SGLaunch(false) end
+		self.SGLaunchWas = on
+	end
+
+	-- E: into the docked pod; at an empty dock, a new pod comes
+	function ENT:Use(ply)
+		if not (IsValid(ply) and ply:IsPlayer()) or ply:InVehicle() then return end
+		if SpaceGrid.ToolHasUse(ply) then return end   -- a held Use is the tool's; a tap is a Use (sv_use.lua)
+		local now = CurTime()
+		if now < (self.SGUseNext or 0) then return end
+		self.SGUseNext = now + 0.4
+		local pod = self:SGDocked()
+		if pod then
+			if not self.SGReleaseAt then pod:SGBoard(ply) end
+			return
+		end
+		if not IsValid(self:GetPod()) and now >= (self.SGLaunchedAt or 0) + 3 then self:SGSpawnPod(true) end
+	end
+
+	function ENT:Think()
+		local now = CurTime()
+		local K = self:SGKindData()
+		if not self.SGStarted then
+			self.SGStarted = true
+			self:SGSpawnPod(false)
+		end
+		if self.SGReleaseAt and now >= self.SGReleaseAt then self:SGRelease() end
+		local pod = self:GetPod()
+		-- a new pod sliding in
+		if self.SGSlideAt then
+			local f = math.Clamp((now - self.SGSlideAt) / SLIDE_T, 0, 1)
+			if IsValid(pod) and K then
+				local e = f * f * (3 - 2 * f)
+				pod:SetLocalPos(K.dock + K.out * (SLIDE_D * (1 - e)))
+			end
+			if f >= 1 or not IsValid(pod) then
+				self.SGSlideAt = nil
+				self:SGSetOpen(false)
+				local snd = sounds()
+				if snd and IsValid(pod) then SpaceGrid.Play(self, snd.clamp, 70, 0.7) end   -- (in, the claws clamp)
+			end
+		end
+		if self.SGCloseAt and now >= self.SGCloseAt then
+			self.SGCloseAt = nil
+			if not self.SGSlideAt then self:SGSetOpen(false) end
+		end
+		-- the pod gone (launched, or removed): a new one after a while
+		if not IsValid(pod) then
+			if not self.SGReturnAt then self.SGReturnAt = now + cvReturn:GetFloat() end
+			if now >= self.SGReturnAt then self:SGSpawnPod(true) end
+		end
+		-- (the Jump key held by a sitter: spacegrid_pod.lua's KeyPress hook launches at once; this is the same, looked at
+		-- ten times a second, should a seat not pass the key on)
+		local dp = self:SGDocked()
+		if dp and not self.SGReleaseAt then
+			for _, s in ipairs(dp.SGSeats or {}) do
+				local drv = IsValid(s) and s:GetDriver()
+				if IsValid(drv) and drv:KeyDown(IN_JUMP) then self:SGLaunch(false) break end
+			end
+		end
+		-- the hull a wreck (another way than StarCore's event): who sits in the pod leaves
+		local hull = self:GetParent()
+		local wreck = IsValid(hull) and hull.SGWreck == true
+		if wreck and not self.SGWreckSeen then self:SGAutoLaunch(nil) end
+		self.SGWreckSeen = wreck
+		if WireLib and self.Outputs then
+			local d = self:SGDocked()
+			local docked, seated = d and 1 or 0, d and d:SGSeated() or 0
+			if docked ~= self.SGOutDocked then self.SGOutDocked = docked WireLib.TriggerOutput(self, "Docked", docked) end
+			if seated ~= self.SGOutSeated then self.SGOutSeated = seated WireLib.TriggerOutput(self, "Seated", seated) end
+		end
+		local busy = self.SGReleaseAt or self.SGSlideAt
+		self:NextThink(busy and now or now + 0.1)
+		return true
+	end
+
+	hook.Add("StarCore.Event", "SpaceGrid.PodAuto", function(core, ev)
+		if ev ~= "destroyed" then return end
+		local docks = {}
+		for _, e in ipairs(core.Parts or {}) do
+			for _, g in pairs(IsValid(e) and e.SpaceGridHull and e.SGDevices or {}) do
+				for _, d in ipairs(g) do if IsValid(d) and d:GetClass() == "spacegrid_pod_dock" then docks[#docks + 1] = d end end
+			end
+		end
+		for _, d in ipairs(docks) do d:SGAutoLaunch(core) end
+	end)
+else
+	-- (its kind may come a moment after the entity: the bounds are set once it is known)
+	function ENT:Think()
+		if self.SGBounds then return end
+		local K = kinds()[self:GetKind()]
+		if not K then return end
+		self.SGBounds = true
+		self:SetRenderBounds(K.rays[1] - Vector(0, 30, 30), K.rays[2] + Vector(30, 30, 30))
+	end
+
+	local function drawAt(ent, pos, ang)
+		ent:SetRenderOrigin(pos); ent:SetRenderAngles(ang)
+		ent:InvalidateBoneCache(); ent:SetupBones(); ent:DrawModel()
+	end
+
+	function ENT:Draw()
+		local pc = PIECES[self:GetKind()]
+		if not pc then return end   -- (the drop pod's cradle: nothing moves)
+		local m = self.SGPieceM
+		if not IsValid(m) then
+			m = ClientsideModel(pc.model, RENDERGROUP_OPAQUE)
+			if not IsValid(m) then return end
+			m:SetNoDraw(true)
+			self.SGPieceM = m
+		end
+		local f = self:SGOpenF()
+		local la = self.SGLA
+		if not la or self.SGF ~= f then
+			la = la or {}
+			local e = f * f * (3 - 2 * f)
+			for i, p in ipairs(pc.list) do la[i] = SpaceGrid.Pod.Swing(p[2], pc.open * e) end
+			self.SGLA, self.SGF = la, f
+		end
+		local pos, ang = self:GetPos(), self:GetAngles()
+		for i, p in ipairs(pc.list) do
+			local wp, wa = LocalToWorld(p[1], la[i], pos, ang)
+			drawAt(m, wp, wa)
+		end
+	end
+
+	function ENT:OnRemove()
+		if IsValid(self.SGPieceM) then self.SGPieceM:Remove() end
+	end
+end

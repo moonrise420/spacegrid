@@ -16,7 +16,9 @@ if CLIENT then
 	local function draw(self)
 		local t = SpaceGrid.IsWreck and SpaceGrid.IsWreck(self:GetParent()) and SpaceGrid.WreckTint
 		if t then render.SetColorModulation(t[1], t[2], t[3]) end
-		self:DrawModel()
+		-- (a ship with hull breaches in this view: the walls are cut open there, lua/spacegrid/cl_breach.lua)
+		local h = self.SGBHull
+		if not (h and h.SGHoles and SpaceGrid.BreachDraw(self, h)) then self:DrawModel() end
 		if t then render.SetColorModulation(1, 1, 1) end
 	end
 

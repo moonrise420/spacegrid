@@ -1,0 +1,13 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/spacegrid/sg_darkglass"
+	"$bumpmap" "models/spacegrid/sg_darkglass_n"
+	"$phong" "1"
+	"$phongexponent" "60"
+	"$phongboost" "5"
+	"$phongfresnelranges" "[0.3 0.6 1]"
+	"$phongtint" "[.7 .85 1]"
+	"$envmap" "env_cubemap"
+	"$envmaptint" "[.08 .10 .16]"
+	"$normalmapalphaenvmapmask" "1"
+}

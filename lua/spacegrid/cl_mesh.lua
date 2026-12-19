@@ -3,8 +3,8 @@
 -- the parts of one block of space (CELL units) become a few merged meshes, one per material, and their single
 -- models go away. A part that is touched (added to, taken off) turns its block back into single models at once,
 -- so building never waits for a bake; baking runs in small slices of a frame.
--- Switch: spacegrid_mesh 0 / 1 (client), on by default: measured 45 -> 249 fps at 2197 parts, 148 -> 254 fps
--- on 256 real kit parts, close-up pictures compared with the single models.
+-- Switch: spacegrid_mesh 0 / 1 (client), on by default: measured 45 -> 249 fps at 2197 parts, 148 -> 254 fps on
+-- 256 real kit parts, close-up pictures compared with the single models.
 local cv = CreateClientConVar("spacegrid_mesh", "1", true, false, "SpaceGrid: draw ships that are left alone as a few merged meshes (1) or one model per part (0)")
 
 local CELL = 512         -- a block of space that is baked as one (64 S cells)
@@ -13,6 +13,54 @@ local CALM = 1.5         -- seconds without a change before a hull is baked
 local SLICE = 0.003      -- seconds of baking per frame
 local ROOT_MODEL = "models/props_junk/popcan01a.mdl"
 local TRANSLUCENT = 2097152   -- MATERIAL_VAR_TRANSLUCENT
+
+-- the direction in which the texture's u grows across a triangle (model space)
+local function faceTangent(a, b, c)
+	if not (a and b and c) then return 1, 0, 0 end
+	local e1x, e1y, e1z = b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z
+	local e2x, e2y, e2z = c.pos.x - a.pos.x, c.pos.y - a.pos.y, c.pos.z - a.pos.z
+	local dv1, dv2 = (b.v or 0) - (a.v or 0), (c.v or 0) - (a.v or 0)
+	local det = ((b.u or 0) - (a.u or 0)) * dv2 - ((c.u or 0) - (a.u or 0)) * dv1
+	if math.abs(det) < 1e-12 then return e1x, e1y, e1z end
+	return (e1x * dv2 - e2x * dv1) / det, (e1y * dv2 - e2y * dv1) / det, (e1z * dv2 - e2z * dv1) / det
+end
+
+-- A model's triangles as plain numbers, 12 per corner: position, normal, u v, tangent (x y z, handedness). Kept as
+-- numbers, not as the game's tables of vectors: hundreds of thousands of small objects made the Lua garbage collector
+-- stall frames for 40-60 ms while a big ship was baked (measured; with the collector paused: 25 ms). The
+-- bump-mapped materials need a tangent on every corner (a missing one draws black): taken from the model where it has
+-- one, else from the triangle's texture directions; then made square to the normal.
+local VS = 12
+local function flatten(tris)
+	local out, o = {}, 0
+	local tx, ty, tz
+	for i = 1, #tris do
+		local v = tris[i]
+		local nx, ny, nz = v.normal.x, v.normal.y, v.normal.z
+		if i % 3 == 1 then tx, ty, tz = faceTangent(tris[i], tris[i + 1], tris[i + 2]) end
+		local ax, ay, az, aw = tx, ty, tz, 1
+		local ud, vt = v.userdata, v.tangent
+		if ud and ud[1] * ud[1] + ud[2] * ud[2] + ud[3] * ud[3] > 0.25 then
+			ax, ay, az = ud[1], ud[2], ud[3]
+			if ud[4] and ud[4] ~= 0 then aw = ud[4] end
+		elseif vt and vt.x * vt.x + vt.y * vt.y + vt.z * vt.z > 0.25 then
+			ax, ay, az = vt.x, vt.y, vt.z
+		end
+		local d = ax * nx + ay * ny + az * nz
+		ax, ay, az = ax - nx * d, ay - ny * d, az - nz * d
+		local l = math.sqrt(ax * ax + ay * ay + az * az)
+		if l < 0.001 then
+			if math.abs(nz) < 0.9 then ax, ay, az = -ny, nx, 0 else ax, ay, az = 0, -nz, ny end
+			l = math.sqrt(ax * ax + ay * ay + az * az)
+		end
+		out[o + 1], out[o + 2], out[o + 3] = v.pos.x, v.pos.y, v.pos.z
+		out[o + 4], out[o + 5], out[o + 6] = nx, ny, nz
+		out[o + 7], out[o + 8] = v.u or 0, v.v or 0
+		out[o + 9], out[o + 10], out[o + 11], out[o + 12] = ax / l, ay / l, az / l, aw
+		o = o + VS
+	end
+	return out, #tris
+end
 
 -- the triangles of a part model, per material (kept for the session)
 local modelCache = {}
@@ -27,27 +75,35 @@ local function modelData(model, skin)
 			for _, m in ipairs(meshes) do
 				local mat = Material(m.material)
 				if mat and not mat:IsError() and m.triangles and #m.triangles > 0 then
-					d[#d + 1] = { name = m.material, mat = mat, tris = m.triangles, trans = bit.band(mat:GetInt("$flags") or 0, TRANSLUCENT) ~= 0 }
+					-- (a ceiling / floor material that looks like the hull or deck goes into that mesh while unpainted, sh_paint.lua)
+					local twin = SpaceGrid.PaintTwinOf and SpaceGrid.PaintTwinOf(m.material)
+					local tmat = twin and Material(twin)
+					if tmat and tmat:IsError() then twin, tmat = nil, nil end
+					local buf, nv = flatten(m.triangles)
+					d[#d + 1] = { name = twin or m.material, mat = tmat or mat, buf = buf, nv = nv, trans = bit.band(mat:GetInt("$flags") or 0, TRANSLUCENT) ~= 0,
+						surf = SpaceGrid.PaintSurfaceOf and SpaceGrid.PaintSurfaceOf(m.material) }
 				end
 			end
 			if #d == 0 then d = false end
+			-- the box the model is drawn in (things flickered "when moving the mouse left right" - a block's render box came from
+			-- its parts' collision boxes, and 265 of 292 parts are drawn past theirs: a whip antenna 110 units, a dome 60,
+			-- engine bands and door frames 9. That piece vanished as the box left the screen.)
+			if d then
+				local a, z = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+				for _, md in ipairs(d) do
+					local s = md.buf
+					for q = 0, (md.nv - 1) * VS, VS do
+						local x, y, w = s[q + 1], s[q + 2], s[q + 3]
+						if x < a.x then a.x = x end if y < a.y then a.y = y end if w < a.z then a.z = w end
+						if x > z.x then z.x = x end if y > z.y then z.y = y end if w > z.z then z.z = w end
+					end
+				end
+				d.vmn, d.vmx = a, z
+			end
 		end
 		modelCache[id] = d
 	end
 	return d
-end
-
-local WHITE = Color(255, 255, 255, 255)
-
--- the direction in which the texture's u grows across a triangle (model space), as { x, y, z }
-local function faceTangent(a, b, c)
-	if not (a and b and c) then return { 1, 0, 0 } end
-	local e1x, e1y, e1z = b.pos.x - a.pos.x, b.pos.y - a.pos.y, b.pos.z - a.pos.z
-	local e2x, e2y, e2z = c.pos.x - a.pos.x, c.pos.y - a.pos.y, c.pos.z - a.pos.z
-	local dv1, dv2 = (b.v or 0) - (a.v or 0), (c.v or 0) - (a.v or 0)
-	local det = ((b.u or 0) - (a.u or 0)) * dv2 - ((c.u or 0) - (a.u or 0)) * dv1
-	if math.abs(det) < 1e-12 then return { e1x, e1y, e1z } end
-	return { (e1x * dv2 - e2x * dv1) / det, (e1y * dv2 - e2y * dv1) / det, (e1z * dv2 - e2z * dv1) / det }
 end
 
 local floor = math.floor
@@ -101,6 +157,16 @@ function SpaceGrid.MeshUnbakeAll(hull)
 	for key in pairs(hull.SGChunks or {}) do unbake(hull, key) end
 end
 
+-- blocks whose paint changed (sh_paint.lua, many parts at once - a whole ship): baked anew where they are, at once,
+-- without first going back to single models; each block keeps its old look until its new one is ready
+function SpaceGrid.MeshRebake(hull, keys)
+	hull.SGRepaint = hull.SGRepaint or {}
+	for key in pairs(keys) do hull.SGRepaint[key] = true end
+	hull.SGChange = (hull.SGChange or 0) + 1
+	hull.SGCalmAt = 0
+	hull.SGLoose = true
+end
+
 -- for tests and for the curious: what is baked
 function SpaceGrid.MeshInfo(hull)
 	local chunks, meshes, baked, loose = 0, 0, 0, 0
@@ -117,6 +183,13 @@ end
 
 -- ---- the baker (a coroutine that gives the frame back when its slice is used up)
 local deadline = 0
+local vecP, vecN = Vector(), Vector()
+-- the corner buffers, used again from block to block: made new for every block, the thrown-away buffers (70-100 MB of
+-- numbers for a 400-part ship) were freed in one go and stalled a frame for up to 50 ms. The values past a buffer's
+-- count are old and never read.
+local pool = {}
+local function takeBuf() return table.remove(pool) or {} end
+local function giveBuf(b) if b and #pool < 24 then pool[#pool + 1] = b end end
 local function breathe()
 	if SysTime() > deadline then coroutine.yield() end
 end
@@ -124,29 +197,68 @@ end
 local function bakeChunk(hull, key, change)
 	local st = hull.SG
 	local ix, iy, iz = string.match(key, "^(-?%d+),(-?%d+),(-?%d+)$")
-	local cx, cy, cz = (tonumber(ix) + 0.5) * CELL, (tonumber(iy) + 0.5) * CELL, (tonumber(iz) + 0.5) * CELL
+	local cx, cy, cz = (tonumber(ix) + 0.5) * CELL, (tonumber(iy) + 0.5) * CELL, (tonumber(iz) + 0.5) * CELL   -- (moved below)
 	local groups, order, pids = {}, {}, {}
 	local built = { ents = {}, meshes = {}, pids = pids }
 	local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+	-- (corners done since the last look at the clock: counted across parts and materials - counted per material of one
+	-- part, a block of small parts never looked and took 40-50 ms in one frame when a 400-part ship was repainted)
+	local done = 0
+	local function release()
+		for _, g in ipairs(order) do giveBuf(g.buf) g.buf = nil end
+	end
 
 	local function flush(g)
 		if g.n == 0 then return end
 		local im = Mesh(g.mat)
-		im:BuildFromTriangles(g.verts)
+		local b, n = g.buf, g.n
+		-- (written straight into the mesh, two vectors used over and over: no table or vector per corner)
+		local P, N = vecP, vecN
+		mesh.Begin(im, MATERIAL_TRIANGLES, n / 3)
+		local ok, err = pcall(function()
+			local pos, nrm, tc, ud, col, adv = mesh.Position, mesh.Normal, mesh.TexCoord, mesh.UserData, mesh.Color, mesh.AdvanceVertex
+			for o = 0, (n - 1) * VS, VS do
+				P:SetUnpacked(b[o + 1], b[o + 2], b[o + 3])
+				pos(P)
+				N:SetUnpacked(b[o + 4], b[o + 5], b[o + 6])
+				nrm(N)
+				tc(0, b[o + 7], b[o + 8])
+				ud(b[o + 9], b[o + 10], b[o + 11], b[o + 12])
+				col(255, 255, 255, 255)
+				adv()
+			end
+		end)
+		mesh.End()
+		if not ok then ErrorNoHalt("[spacegrid] mesh build: " .. tostring(err) .. "\n") end
 		built.meshes[#built.meshes + 1] = im
 		built.draw = built.draw or {}
 		built.draw[#built.draw + 1] = { im = im, mat = g.mat, trans = g.trans }
-		g.verts, g.n = {}, 0
+		g.n = 0
 		deadline = 0   -- building a mesh is the long step: give the frame back after it
 		breathe()
 	end
 
 	-- the block's parts first, in one go: the list may change while the baker is waiting for its next slice
+	-- (the part the paint tool shows a new paint on stays a single model: sh_paint.lua, the preview)
 	local list = {}
+	local skip = SpaceGrid.PaintPreviewPid and SpaceGrid.PaintPreviewPid(hull)
 	for _, p in pairs(st.parts) do
-		if keyOf(p.pos) == key then list[#list + 1] = p end
+		if keyOf(p.pos) == key and p.id ~= skip then list[#list + 1] = p end
+	end
+	-- The block's helpers stand in the middle of its parts, and the corners are written from there: the game lights a
+	-- mesh from where its entity stands. From the block's middle - for a corridor 256 units above its roof - the ship's
+	-- room lamps (moving lights of 330 units, cl_light.lua) hardly reached it, and a part went some 10 % darker inside
+	-- each time it was merged after a change (suite paintlight). (render.SetLightingOrigin in the helper's Draw
+	-- changed nothing.)
+	if #list > 0 then
+		local sx, sy, sz = 0, 0, 0
+		for _, p in ipairs(list) do sx, sy, sz = sx + p.pos.x, sy + p.pos.y, sz + p.pos.z end
+		cx, cy, cz = sx / #list, sy / #list, sz / #list
 	end
 	for _, p in ipairs(list) do
+		-- (a look at the clock before every part)
+		breathe()
+		if not IsValid(hull) or hull.SGChange ~= change then release() dropChunk(built) return false end
 		do
 			local pid = p.id
 			local def = SpaceGrid.Parts[p.t]
@@ -156,63 +268,70 @@ local function bakeChunk(hull, key, change)
 				pids[pid] = true
 				local f, r, u = p.ang:Forward(), p.ang:Right(), p.ang:Up()
 				local fx, fy, fz, rx, ry, rz, ux, uy, uz = f.x, f.y, f.z, r.x, r.y, r.z, u.x, u.y, u.z
+				local paint = p.paint
 				local px, py, pz = p.pos.x - cx, p.pos.y - cy, p.pos.z - cz
 				mn.x, mn.y, mn.z = math.min(mn.x, p.mn.x - cx), math.min(mn.y, p.mn.y - cy), math.min(mn.z, p.mn.z - cz)
 				mx.x, mx.y, mx.z = math.max(mx.x, p.mx.x - cx), math.max(mx.y, p.mx.y - cy), math.max(mx.z, p.mx.z - cz)
+				-- (and the box its model is drawn in: see modelData)
+				if data.vmn then
+					local a, z = data.vmn, data.vmx
+					for c = 0, 7 do
+						local x = bit.band(c, 1) == 0 and a.x or z.x
+						local y = bit.band(c, 2) == 0 and a.y or z.y
+						local w = bit.band(c, 4) == 0 and a.z or z.z
+						local vx, vy, vz = px + fx * x - rx * y + ux * w, py + fy * x - ry * y + uy * w, pz + fz * x - rz * y + uz * w
+						mn.x, mn.y, mn.z = math.min(mn.x, vx), math.min(mn.y, vy), math.min(mn.z, vz)
+						mx.x, mx.y, mx.z = math.max(mx.x, vx), math.max(mx.y, vy), math.max(mx.z, vz)
+					end
+				end
 				for _, md in ipairs(data) do
-					local g = groups[md.name]
+					-- a painted surface goes into the mesh of its painted material (sh_paint.lua)
+					local gname, gmat = md.name, md.mat
+					if paint and md.surf then
+						local pm, pn = SpaceGrid.PaintSurfaceMaterial(paint, md.surf)
+						if pm then gmat, gname = pm, pn end
+					end
+					local g = groups[gname]
 					if not g then
-						g = { mat = md.mat, trans = md.trans, verts = {}, n = 0 }
-						groups[md.name] = g
+						g = { mat = gmat, trans = md.trans, buf = takeBuf(), n = 0 }
+						groups[gname] = g
 						order[#order + 1] = g
 					end
-					local verts, n = g.verts, g.n
-					local tris = md.tris
-					local faceT
-					for i = 1, #tris do
+					local out, n = g.buf, g.n
+					local src = md.buf
+					for i = 1, md.nv do
 						-- A mesh may not pass the engine's limit of 65535 corners: the game crashed when a block with the
-						-- command deck and the great glass dome grew one material's mesh past it (the split used to come
-						-- only between two whole models). So: split between two triangles.
+						-- command deck and the great glass dome grew one material's mesh past it (the split used to come only
+						-- between two whole models). So: split between two triangles.
 						if i % 3 == 1 and n + 3 > MAXV then
 							g.n = n
 							flush(g)
-							if not IsValid(hull) or hull.SGChange ~= change then dropChunk(built) return false end
-							verts, n = g.verts, 0
+							if not IsValid(hull) or hull.SGChange ~= change then release() dropChunk(built) return false end
+							out, n = g.buf, 0
 						end
-						local v = tris[i]
-						local x, y, z = v.pos.x, v.pos.y, v.pos.z
-						local nx, ny, nz = v.normal.x, v.normal.y, v.normal.z
-						-- The bump-mapped materials need a tangent on every vertex (a missing one draws black). Taken
-						-- from the model where it has one, else from the triangle's texture directions; then made
-						-- square to the normal.
-						if i % 3 == 1 then faceT = faceTangent(tris[i], tris[i + 1], tris[i + 2]) end
-						local tx, ty, tz, tw = faceT[1], faceT[2], faceT[3], 1
-						local ud, vt = v.userdata, v.tangent
-						if ud and ud[1] * ud[1] + ud[2] * ud[2] + ud[3] * ud[3] > 0.25 then
-							tx, ty, tz = ud[1], ud[2], ud[3]
-							if ud[4] and ud[4] ~= 0 then tw = ud[4] end
-						elseif vt and vt.x * vt.x + vt.y * vt.y + vt.z * vt.z > 0.25 then
-							tx, ty, tz = vt.x, vt.y, vt.z
-						end
-						local d = tx * nx + ty * ny + tz * nz
-						tx, ty, tz = tx - nx * d, ty - ny * d, tz - nz * d
-						local l = math.sqrt(tx * tx + ty * ty + tz * tz)
-						if l < 0.001 then
-							if math.abs(nz) < 0.9 then tx, ty, tz = -ny, nx, 0 else tx, ty, tz = 0, -nz, ny end
-							l = math.sqrt(tx * tx + ty * ty + tz * tz)
-						end
-						tx, ty, tz = tx / l, ty / l, tz / l
+						local q = (i - 1) * VS
+						local x, y, z = src[q + 1], src[q + 2], src[q + 3]
+						local nx, ny, nz = src[q + 4], src[q + 5], src[q + 6]
+						local tx, ty, tz = src[q + 9], src[q + 10], src[q + 11]
+						local o = n * VS
+						out[o + 1] = px + fx * x - rx * y + ux * z
+						out[o + 2] = py + fy * x - ry * y + uy * z
+						out[o + 3] = pz + fz * x - rz * y + uz * z
+						out[o + 4] = fx * nx - rx * ny + ux * nz
+						out[o + 5] = fy * nx - ry * ny + uy * nz
+						out[o + 6] = fz * nx - rz * ny + uz * nz
+						out[o + 7], out[o + 8] = src[q + 7], src[q + 8]
+						out[o + 9] = fx * tx - rx * ty + ux * tz
+						out[o + 10] = fy * tx - ry * ty + uy * tz
+						out[o + 11] = fz * tx - rz * ty + uz * tz
+						out[o + 12] = src[q + 12]
 						n = n + 1
-						verts[n] = {
-							pos = Vector(px + fx * x - rx * y + ux * z, py + fy * x - ry * y + uy * z, pz + fz * x - rz * y + uz * z),
-							normal = Vector(fx * nx - rx * ny + ux * nz, fy * nx - ry * ny + uy * nz, fz * nx - rz * ny + uz * nz),
-							u = v.u, v = v.v, color = WHITE,
-							userdata = { fx * tx - rx * ty + ux * tz, fy * tx - ry * ty + uy * tz, fz * tx - rz * ty + uz * tz, tw },
-						}
-						if i % 600 == 0 then
+						done = done + 1
+						if done >= 400 then
+							done = 0
 							g.n = n
 							breathe()
-							if not IsValid(hull) or hull.SGChange ~= change then dropChunk(built) return false end
+							if not IsValid(hull) or hull.SGChange ~= change then release() dropChunk(built) return false end
 						end
 					end
 					g.n = n
@@ -221,10 +340,11 @@ local function bakeChunk(hull, key, change)
 		end
 	end
 	for _, g in ipairs(order) do flush(g) end
-	if not IsValid(hull) or hull.SGChange ~= change then dropChunk(built) return false end
+	release()
+	if not IsValid(hull) or hull.SGChange ~= change then release() dropChunk(built) return false end
 	if not built.draw then return true end
 
-	-- one helper entity per mesh; it stands in the block's middle so the game lights the block from there
+	-- one helper entity per mesh; it stands in the middle of the block's parts so the game lights the block from there
 	local centre = Vector(cx, cy, cz)
 	for _, d in ipairs(built.draw) do
 		local e = ents.CreateClientside("spacegrid_mesh")
@@ -245,6 +365,9 @@ local function bakeChunk(hull, key, change)
 		end
 	end
 	built.draw = nil
+	-- (a pause between making the block's helpers and the swap; a change meanwhile drops the new block)
+	breathe()
+	if not IsValid(hull) or hull.SGChange ~= change then release() dropChunk(built) return false end
 	-- swap: the old bake of this block (if any) and the single models of its parts go
 	local old = hull.SGChunks[key]
 	if old then
@@ -252,6 +375,12 @@ local function bakeChunk(hull, key, change)
 		for pid in pairs(old.pids) do hull.SGBaked[pid] = nil end
 	end
 	hull.SGChunks[key] = built
+	-- a part of the old bake that is not in the new one (the paint preview's part) gets its single model back
+	if old then
+		for pid in pairs(old.pids) do
+			if not pids[pid] and st.parts[pid] and SpaceGrid.SyncPartModel then SpaceGrid.SyncPartModel(hull, pid) end
+		end
+	end
 	for _, e in ipairs(built.ents) do SpaceGrid.OwnModel(e, hull, built, key, centre, angle_zero) end   -- (cl_hull.lua: the sweep)
 	for pid in pairs(pids) do
 		hull.SGBaked[pid] = key
@@ -265,12 +394,24 @@ end
 local function bakeHull(hull)
 	local change = hull.SGChange
 	local keys = {}
+	local skip = SpaceGrid.PaintPreviewPid and SpaceGrid.PaintPreviewPid(hull)
 	for pid, p in pairs(hull.SG.parts) do
-		if not hull.SGBaked[pid] then keys[keyOf(p.pos)] = true end
+		if not hull.SGBaked[pid] and pid ~= skip then keys[keyOf(p.pos)] = true end
 	end
+	-- and the blocks to be baked anew in their new paint (MeshRebake)
+	local repaint = hull.SGRepaint
+	hull.SGRepaint = nil
+	for key in pairs(repaint or {}) do keys[key] = true end
 	for key in pairs(keys) do
-		if not IsValid(hull) or hull.SGChange ~= change then return end
-		if not bakeChunk(hull, key, change) then return end
+		-- (stopped by a new change: the blocks not yet baked anew wait for the next round)
+		local function keepRest()
+			if not IsValid(hull) or not repaint then return end
+			hull.SGRepaint = hull.SGRepaint or {}
+			for k in pairs(repaint) do hull.SGRepaint[k] = true end
+		end
+		if not IsValid(hull) or hull.SGChange ~= change then keepRest() return end
+		if not bakeChunk(hull, key, change) then keepRest() return end
+		if repaint then repaint[key] = nil end
 		breathe()
 	end
 	if IsValid(hull) and hull.SGChange == change then hull.SGLoose = false end

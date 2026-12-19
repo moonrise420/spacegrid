@@ -496,9 +496,10 @@ SpaceGrid.RegisterPart("l_endwin", { name = "End window L", class = "L", family 
 	boxes = { { V(-8, -128, -64), V(8, 128, 192) } },
 	ports = { { pos = V(-8, 0, 64), dir = V(-1, 0, 0), type = "L" } },
 	rooms = {  } })
-SpaceGrid.RegisterPart("o_turret", { name = "Gun turret (decor only)", class = "O", family = "hull", order = 716, model = "models/spacegrid/o_turret.mdl", mass = 50,
-	boxes = { { V(0, -27, -27), V(31, 27, 27) }, { V(16, 27, -11), V(26, 58, 11) } },
+SpaceGrid.RegisterPart("o_turret", { name = "Pulse turret", class = "O", family = "hull", order = 716, model = "models/spacegrid/o_turret.mdl", mass = 45,
+	boxes = { { V(0, -27, -27), V(31, 27, 27) } },
 	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_pulse", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
 	rooms = {  } })
 SpaceGrid.RegisterPart("o_plate", { name = "Armour plate", class = "O", family = "hull", order = 717, model = "models/spacegrid/o_plate.mdl", mass = 50,
 	boxes = { { V(0, -56, -56), V(8, 56, 56) } },
@@ -790,9 +791,10 @@ SpaceGrid.RegisterPart("o_radome", { name = "Sensor dome", class = "O", family =
 	boxes = { { V(0, -34, -34), V(80, 34, 34) } },
 	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
 	rooms = {  } })
-SpaceGrid.RegisterPart("o_cannon", { name = "Heavy gun (decor only)", class = "O", family = "hull", order = 729, model = "models/spacegrid/o_cannon.mdl", mass = 60,
-	boxes = { { V(0, -44, -18), V(34, 30, 18) }, { V(14, 30, -8), V(30, 150, 8) } },
+SpaceGrid.RegisterPart("o_cannon", { name = "Rail cannon", class = "O", family = "hull", order = 729, model = "models/spacegrid/o_cannon.mdl", mass = 45,
+	boxes = { { V(0, -44, -18), V(34, 30, 18) } },
 	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_rail", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
 	rooms = {  } })
 SpaceGrid.RegisterPart("r2_gallery", { name = "2-deck room: wall with gallery", class = "R", family = "hull", order = 461, model = "models/spacegrid/r2_gallery.mdl", mass = 300,
 	boxes = { { V(-64, -64, -64), V(64, 64, -56) }, { V(-64, -64, 184), V(64, 64, 192) }, { V(-64, -64, -56), V(64, -56, 184) }, { V(-64, -55.4, 64), V(64, 8, 72) }, { V(-64, 3, 72), V(64, 8, 114) } },
@@ -1030,9 +1032,10 @@ SpaceGrid.RegisterPart("o_whips", { name = "Whip antennas", class = "O", family 
 	boxes = { { V(0, -20, -10), V(40, 20, 10) } },
 	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
 	rooms = {  } })
-SpaceGrid.RegisterPart("o_gun2", { name = "Small twin gun (decor only)", class = "O", family = "hull", order = 743, model = "models/spacegrid/o_gun2.mdl", mass = 20,
-	boxes = { { V(0, -15, -15), V(21, 15, 15) }, { V(11, 15, -8), V(19, 62, 8) } },
+SpaceGrid.RegisterPart("o_gun2", { name = "Light twin gun", class = "O", family = "hull", order = 743, model = "models/spacegrid/o_gun2.mdl", mass = 20,
+	boxes = { { V(0, -15, -15), V(21, 15, 15) } },
 	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_twin", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
 	rooms = {  } })
 SpaceGrid.RegisterPart("xl_pad", { name = "Hangar XL with landing pad", class = "XL", family = "hull", order = 814, model = "models/spacegrid/xl_pad.mdl", mass = 3080,
 	boxes = { { V(-256, -256, -64), V(256, 256, -56) }, { V(-256, -256, 184), V(256, 256, 192) }, { V(-256, 248, -56), V(256, 256, 184) }, { V(-256, -256, -56), V(256, -248, 184) } },
@@ -1245,3 +1248,92 @@ SpaceGrid.RegisterPart("r_gatebridge", { name = "Gate hall bridge", class = "R",
 	hum = { kind = "desk", pos = V(86, 0, -12) },
 	seats = { { pos = V(74, 0, -36.5), yaw = 0, role = "gunner" }, { pos = V(16, -70, -36.5), yaw = 0, role = "gunner" }, { pos = V(16, 70, -36.5), yaw = 0, role = "engineer" }, { pos = V(-39, 0, -30.2), yaw = 0, role = "pilot" } },
 	rooms = { { V(-120, -120, -56), V(120, 120, 56) } } })
+SpaceGrid.RegisterPart("o_turret_s", { name = "Pulse turret S", class = "O", family = "hull", order = 744, model = "models/spacegrid/o_turret_s.mdl", mass = 20,
+	boxes = { { V(0, -17, -17), V(22, 17, 17) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_pulse_s", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_turret_l", { name = "Pulse turret L", class = "O", family = "hull", order = 745, model = "models/spacegrid/o_turret_l.mdl", mass = 220,
+	boxes = { { V(0, -46, -46), V(52, 46, 46) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_pulse_l", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_railbat", { name = "Rail battery", class = "O", family = "hull", order = 746, model = "models/spacegrid/o_railbat.mdl", mass = 250,
+	boxes = { { V(0, -57, -50), V(47, 50, 50) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_railbat", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_missiles", { name = "Missile rack", class = "O", family = "hull", order = 747, model = "models/spacegrid/o_missiles.mdl", mass = 140,
+	boxes = { { V(0, -58, -58), V(21, 58, 58) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_missile_rack", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_pd", { name = "Point defence", class = "O", family = "hull", order = 748, model = "models/spacegrid/o_pd.mdl", mass = 25,
+	boxes = { { V(0, -16, -16), V(53, 16, 16) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_gun_pd", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_harpoon", { name = "Grapple harpoon", class = "O", family = "hull", order = 749, model = "models/spacegrid/o_harpoon.mdl", mass = 65,
+	boxes = { { V(0, -27, -27), V(45, 27, 27) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_harpoon", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_lance_cap", { name = "Lance capacitor", class = "O", family = "hull", order = 750, model = "models/spacegrid/o_lance_cap.mdl", mass = 390,
+	boxes = { { V(56, -64, 56), V(64, 64, 64) }, { V(56, -64, -64), V(64, 64, -56) }, { V(56, 56, -56), V(64, 64, 56) }, { V(56, -64, -56), V(64, -56, 56) }, { V(-64, -64, 56), V(-56, 64, 64) }, { V(-64, -64, -64), V(-56, 64, -56) }, { V(-64, 56, -56), V(-56, 64, 56) }, { V(-64, -64, -56), V(-56, -56, 56) }, { V(-56, -64, -64), V(56, -54, -54) }, { V(-56, -64, 54), V(56, -54, 64) }, { V(-56, 54, -64), V(56, 64, -54) }, { V(-56, 54, 54), V(56, 64, 64) }, { V(-62, -34, -34), V(64, 34, 34) }, { V(-46, 32.7032, 15.5), V(12, 48.7032, 31.5) }, { V(-46, -8, 39), V(12, 8, 55) }, { V(-46, -48.7032, 15.5), V(12, -32.7032, 31.5) }, { V(-46, -48.7032, -31.5), V(12, -32.7032, -15.5) }, { V(-46, -8, -55), V(12, 8, -39) }, { V(-46, 32.7032, -31.5), V(12, 48.7032, -15.5) } },
+	ports = { { pos = V(64, 0, 0), dir = V(1, 0, 0), type = "S" }, { pos = V(-64, 0, 0), dir = V(-1, 0, 0), type = "S" } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_lance_barrel", { name = "Lance barrel", class = "O", family = "hull", order = 751, model = "models/spacegrid/o_lance_barrel.mdl", mass = 350,
+	boxes = { { V(-64, -64, 56), V(-56, 64, 64) }, { V(-64, -64, -64), V(-56, 64, -56) }, { V(-64, 56, -56), V(-56, 64, 56) }, { V(-64, -64, -56), V(-56, -56, 56) }, { V(56, -64, 56), V(64, 64, 64) }, { V(56, -64, -64), V(64, 64, -56) }, { V(56, 56, -56), V(64, 64, 56) }, { V(56, -64, -56), V(64, -56, 56) }, { V(-56, -64, -64), V(56, -54, -54) }, { V(-56, -64, 54), V(56, -54, 64) }, { V(-56, 54, -64), V(56, 64, -54) }, { V(-56, 54, 54), V(56, 64, 64) }, { V(-64, -34, -34), V(64, 34, 34) } },
+	ports = { { pos = V(64, 0, 0), dir = V(1, 0, 0), type = "S" }, { pos = V(-64, 0, 0), dir = V(-1, 0, 0), type = "S" } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_lance_emitter", { name = "Lance emitter", class = "O", family = "hull", order = 752, model = "models/spacegrid/o_lance_emitter.mdl", mass = 300,
+	boxes = { { V(-64, -64, 56), V(-56, 64, 64) }, { V(-64, -64, -64), V(-56, 64, -56) }, { V(-64, 56, -56), V(-56, 64, 56) }, { V(-64, -64, -56), V(-56, -56, 56) }, { V(-64, -36, -36), V(36, 36, 36) } },
+	hulls = { { V(-56, -6, 53), V(-56, 6, 53), V(-56, 6, 64), V(-56, -6, 64), V(100, -3.5, 28), V(100, 3.5, 28), V(100, 3.5, 34), V(100, -3.5, 34) }, { V(-56, -6, -64), V(-56, 6, -64), V(-56, 6, -53), V(-56, -6, -53), V(100, -3.5, -34), V(100, 3.5, -34), V(100, 3.5, -28), V(100, -3.5, -28) }, { V(-56, 53, -6), V(-56, 64, -6), V(-56, 64, 6), V(-56, 53, 6), V(100, 28, -3.5), V(100, 34, -3.5), V(100, 34, 3.5), V(100, 28, 3.5) }, { V(-56, -64, -6), V(-56, -53, -6), V(-56, -53, 6), V(-56, -64, 6), V(100, -34, -3.5), V(100, -28, -3.5), V(100, -28, 3.5), V(100, -34, 3.5) } },
+	ports = { { pos = V(-64, 0, 0), dir = V(-1, 0, 0), type = "S" } },
+	devices = { { class = "spacegrid_lance", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_boarding", { name = "Boarding tube", class = "O", family = "hull", order = 753, model = "models/spacegrid/o_boarding.mdl", mass = 75,
+	boxes = { { V(0, -64, 56), V(40, 64, 64) }, { V(0, -64, -64), V(40, 64, -56) }, { V(0, 56, -56), V(40, 64, 56) }, { V(0, -64, -56), V(40, -56, 56) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "S" } },
+	devices = { { class = "spacegrid_boarding", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_phasetube", { name = "Phase torpedo launcher", class = "O", family = "hull", order = 754, model = "models/spacegrid/o_phasetube.mdl", mass = 275,
+	boxes = { { V(0, -60, -42), V(52, 66, 42) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_phasetube", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_minelayer", { name = "Mine layer", class = "O", family = "hull", order = 755, model = "models/spacegrid/o_minelayer.mdl", mass = 285,
+	boxes = { { V(0, -52, -42), V(66, 51, 42) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_minelayer", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("xl_guide", { name = "Hangar XL with landing guide", class = "XL", family = "hull", order = 825, model = "models/spacegrid/xl_guide.mdl", mass = 3145,
+	boxes = { { V(-256, -256, -64), V(256, 256, -56) }, { V(-256, -256, 184), V(256, 256, 192) }, { V(-256, 248, -56), V(256, 256, 184) }, { V(-256, -256, -56), V(256, -248, 184) }, { V(-12, -247, 170), V(12, 247, 181) } },
+	ports = { { pos = V(256, 0, 64), dir = V(1, 0, 0), type = "XL" }, { pos = V(-256, 0, 64), dir = V(-1, 0, 0), type = "XL" }, { pos = V(-192, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-192, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-192, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-192, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-192, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(192, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(192, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(192, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(192, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(192, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(192, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(192, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(192, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(192, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(192, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(192, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(192, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-192, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(-192, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(-64, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(-64, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(64, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(64, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(192, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(192, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(-192, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(-192, -256, 128), dir = V(0, -1, 0), type = "H" }, { pos = V(-64, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(-64, -256, 128), dir = V(0, -1, 0), type = "H" }, { pos = V(64, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(64, -256, 128), dir = V(0, -1, 0), type = "H" }, { pos = V(192, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(192, -256, 128), dir = V(0, -1, 0), type = "H" } },
+	devices = { { class = "spacegrid_landguide", pos = V(0, 0, -52.2), yaw = 0, w = 0, h = 0, kind = "pad" } },
+	rooms = { { V(-248, -248, -56), V(248, 248, 184) } } })
+SpaceGrid.RegisterPart("xl_guide_lane", { name = "Hangar XL, guide lane", class = "XL", family = "hull", order = 826, model = "models/spacegrid/xl_guide_lane.mdl", mass = 1540,
+	boxes = { { V(-128, -256, -64), V(128, 256, -56) }, { V(-128, -256, 184), V(128, 256, 192) }, { V(-128, 248, -56), V(128, 256, 184) }, { V(-128, -256, -56), V(128, -248, 184) } },
+	ports = { { pos = V(128, 0, 64), dir = V(1, 0, 0), type = "XL" }, { pos = V(-128, 0, 64), dir = V(-1, 0, 0), type = "XL" }, { pos = V(-64, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(-64, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, -192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, -64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, -64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 64, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 64, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, 64, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 192, 192), dir = V(0, 0, 1), type = "H" }, { pos = V(64, 192, -64), dir = V(0, 0, -1), type = "H" }, { pos = V(64, 192, -55.2), dir = V(0, 0, 1), type = "H" }, { pos = V(-64, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(-64, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(64, 256, 0), dir = V(0, 1, 0), type = "H" }, { pos = V(64, 256, 128), dir = V(0, 1, 0), type = "H" }, { pos = V(-64, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(-64, -256, 128), dir = V(0, -1, 0), type = "H" }, { pos = V(64, -256, 0), dir = V(0, -1, 0), type = "H" }, { pos = V(64, -256, 128), dir = V(0, -1, 0), type = "H" } },
+	devices = { { class = "spacegrid_landguide", pos = V(0, 0, -55.2), yaw = 0, w = 0, h = 0, kind = "lane" } },
+	rooms = { { V(-120, -248, -56), V(120, 248, 184) } } })
+SpaceGrid.RegisterPart("o_pod_capsule", { name = "Escape capsule collar", class = "O", family = "hull", order = 756, model = "models/spacegrid/o_pod_capsule.mdl", mass = 45,
+	boxes = { { V(0, -42, -42), V(13, 42, 42) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_pod_dock", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0, kind = "capsule" } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_pod_lifeboat", { name = "Lifeboat dock", class = "O", family = "hull", order = 757, model = "models/spacegrid/o_pod_lifeboat.mdl", mass = 65,
+	boxes = { { V(0, 2, -45), V(12, 126, 45) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_pod_dock", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0, kind = "lifeboat" } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_pod_drop", { name = "Drop pod cradle", class = "O", family = "hull", order = 758, model = "models/spacegrid/o_pod_drop.mdl", mass = 85,
+	boxes = { { V(0, -52, -52), V(16, 52, 52) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_pod_dock", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0, kind = "drop" } },
+	rooms = {  } })
+SpaceGrid.RegisterPart("o_shield", { name = "Shield module", class = "O", family = "hull", order = 759, model = "models/spacegrid/o_shield.mdl", mass = 200,
+	boxes = { { V(0, -42, -42), V(57, 42, 42) } },
+	ports = { { pos = V(0, 0, 0), dir = V(-1, 0, 0), type = "H" } },
+	devices = { { class = "spacegrid_shieldmod", pos = V(0, 0, 0), yaw = 0, w = 0, h = 0 } },
+	rooms = {  } })

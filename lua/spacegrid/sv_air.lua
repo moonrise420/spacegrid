@@ -123,8 +123,10 @@ function SpaceGrid.SealedAt(hull, lpos)
 	end
 	if cache.res[start] ~= nil then return cache.res[start] end
 	local seen, queue, head, sealed = { [start] = true }, { start }, 1, true
+	local holes = hull.SGBreachKeys   -- (sv_breach.lua: a hole in a wall lets the air out)
 	while head <= #queue and sealed do
 		local key = queue[head]; head = head + 1
+		if holes and holes[key] then sealed = false break end
 		local pid, sec = math.floor(key / 65536), key % 65536
 		local p = st.parts[pid]
 		if p then

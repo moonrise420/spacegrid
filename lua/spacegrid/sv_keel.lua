@@ -321,7 +321,7 @@ end
 -- The two halves of a cut ship (or a piece that fell off) lie in each other at first: the old ship's keel still has
 -- the old shape for a tick, and blocks of both keels reach a little over the seam. Touching each other's hull there,
 -- both were thrown apart, and with many pieces in reach the physics crashed (an E+R cut). So each keel does
--- not touch the other half's hull until the two no longer lie in each other (checked every second, below).
+-- not touch the other half's hull until the two no longer lie in each other (checked every 0.1 s, below).
 --
 -- (Not StarCore's / GMod's no-collide constraint: StarCore finds a ship by everything constrained to its core, so the
 -- two halves would have counted as one ship with two cores, one of them asleep. A bare collision pair is no constraint.
@@ -352,6 +352,18 @@ function SpaceGrid.KeelApart(a, b, onlyA)
 	b.SGApartK = b.SGApartK or {}; b.SGApartK[ka] = true
 	SpaceGrid.KeelHold(ka)
 	if not onlyA then SpaceGrid.KeelHold(kb) end
+	-- The halves of a cut touch keel to keel while they are close (ShouldCollide, below), not keel to the other half's
+	-- hull: a hull is a still body the game is told where it is, every tick. Flying on side by side, a keel that touched
+	-- it hit a wall standing still at the ship's speed: the rear half of a ship cut at 480 bounced back at -454, the front
+	-- half of a falling one was thrown 700 sideways - the moment they touched again (hunt_cutback). Two keels both move:
+	-- side by side, nothing happens; turned into each other, they push like two ships. Only once they are 8 units
+	-- apart (end walls too) do they touch like any two ships. (Not for a paste, onlyA: the two lie in each other.)
+	if not onlyA then
+		ka.SGCutMate = ka.SGCutMate or {}; ka.SGCutMate[kb] = true
+		kb.SGCutMate = kb.SGCutMate or {}; kb.SGCutMate[ka] = true
+		ka:CollisionRulesChanged()
+		kb:CollisionRulesChanged()
+	end
 	-- (a few ticks: a hull with something welded on is rebuilt a tick later, sv_hull.lua Commit, and makes its own
 	-- links a tick after that)
 	timer.Simple(0.15, function()
@@ -363,28 +375,95 @@ function SpaceGrid.KeelApart(a, b, onlyA)
 		end
 		SpaceGrid.KeelRelease(ka)
 		if not onlyA then SpaceGrid.KeelRelease(kb) end
+		-- (at once: two halves that only meet at the seam touch again the moment they are let go - a pilot turning
+		-- the front half swung its tail into the rear one before the next look)
+		if SpaceGrid.KeelEndApart then SpaceGrid.KeelEndApart(a) SpaceGrid.KeelEndApart(b) end
 	end)
 end
 
+-- do a box lying straight in hull oh's frame (a, b) and a turned box (middle c, unit axes u1..u3, half sizes e1..e3, all in
+-- oh's frame) overlap? (separating axis test: the 3 axes of each box and the 9 crossings of them)
+local AX = { Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1) }
+local function boxesMeet(a, b, c, u, e)
+	local ah = { (b.x - a.x) / 2, (b.y - a.y) / 2, (b.z - a.z) / 2 }
+	local t = c - (a + b) / 2
+	local function apart(L)
+		if L:LengthSqr() < 1e-6 then return false end
+		local ra = ah[1] * math.abs(L.x) + ah[2] * math.abs(L.y) + ah[3] * math.abs(L.z)
+		local rb = e[1] * math.abs(u[1]:Dot(L)) + e[2] * math.abs(u[2]:Dot(L)) + e[3] * math.abs(u[3]:Dot(L))
+		return math.abs(t:Dot(L)) >= ra + rb
+	end
+	for i = 1, 3 do
+		if apart(AX[i]) or apart(u[i]) then return false end
+	end
+	for i = 1, 3 do
+		for j = 1, 3 do
+			if apart(AX[i]:Cross(u[j])) then return false end
+		end
+	end
+	return true
+end
 -- does keel k (its blocks) lie in hull oh's parts? (a little space at the seam does not count)
+-- (exact for a turned keel. It took the straight box round each turned keel block, and a long block grows a lot in it - 68
+-- units for a 1300 block turned 3 degrees: the halves of a ship cut while it turned counted as still inside each other,
+-- never touched again, and the front half swung 256 deep through the rear one - hunt_cutback) (box
+-- a..b of entity src's frame; boxes: straight boxes in entity oh's frame) does the box reach into one of them?
+local function boxInBoxes(src, a0, b0, oh, boxes)
+	local mid = (a0 + b0) / 2
+	local c = oh:WorldToLocal(src:LocalToWorld(mid))
+	local u = {}
+	for i = 1, 3 do u[i] = oh:WorldToLocal(src:LocalToWorld(mid + AX[i])) - c end
+	local e = { (b0.x - a0.x) / 2, (b0.y - a0.y) / 2, (b0.z - a0.z) / 2 }
+	-- (first the straight box round it, cheap: most parts are far off)
+	local r = Vector(e[1] * math.abs(u[1].x) + e[2] * math.abs(u[2].x) + e[3] * math.abs(u[3].x),
+		e[1] * math.abs(u[1].y) + e[2] * math.abs(u[2].y) + e[3] * math.abs(u[3].y),
+		e[1] * math.abs(u[1].z) + e[2] * math.abs(u[2].z) + e[3] * math.abs(u[3].z))
+	local lo, hi = c - r, c + r
+	for _, pb in ipairs(boxes) do
+		local a, b = pb[1], pb[2]
+		if lo.x < b.x and hi.x > a.x and lo.y < b.y and hi.y > a.y and lo.z < b.z and hi.z > a.z and boxesMeet(a, b, c, u, e) then return true end
+	end
+	return false
+end
+-- boxes made smaller by m on every side (a little space at a seam does not count)
+local function shrunk(list, m)
+	local out = {}
+	for _, bx in ipairs(list) do
+		local a, b = bx[1], bx[2]
+		local s = Vector(math.min(m, (b.x - a.x) / 2), math.min(m, (b.y - a.y) / 2), math.min(m, (b.z - a.z) / 2))
+		out[#out + 1] = { a + s, b - s }
+	end
+	return out
+end
+local function partBoxes(st)
+	local out = {}
+	for _, p in pairs(st.parts) do
+		local a, b = SpaceGrid.PartBounds(SpaceGrid.Parts[p.t], p.pos, p.ang)
+		if a then out[#out + 1] = { a, b } end
+	end
+	return out
+end
 local function keelInHull(k, oh)
 	if not (k.SGBoxes and oh.SG) then return false end
-	local boxes = {}
-	for _, p in pairs(oh.SG.parts) do
-		local a, b = SpaceGrid.PartBounds(SpaceGrid.Parts[p.t], p.pos, p.ang)
-		if a then boxes[#boxes + 1] = { a, b } end
-	end
+	local boxes = shrunk(partBoxes(oh.SG), 4)
 	for _, bx in ipairs(k.SGBoxes) do
-		local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
-		for _, c in ipairs(corners(bx[1], bx[2])) do
-			local l = oh:WorldToLocal(k:LocalToWorld(c))
-			lo = Vector(math.min(lo.x, l.x), math.min(lo.y, l.y), math.min(lo.z, l.z))
-			hi = Vector(math.max(hi.x, l.x), math.max(hi.y, l.y), math.max(hi.z, l.z))
-		end
-		for _, pb in ipairs(boxes) do
-			local a, b = pb[1], pb[2]
-			if lo.x < b.x - 4 and hi.x > a.x + 4 and lo.y < b.y - 4 and hi.y > a.y + 4 and lo.z < b.z - 4 and hi.z > a.z + 4 then return true end
-		end
+		if boxInBoxes(k, bx[1], bx[2], oh, boxes) then return true end
+	end
+	return false
+end
+
+-- is keel k within m units of hull oh - its parts and its end walls? (an end wall stands outside its opening: 16 units
+-- for a hall)
+local function keelNear(k, oh, m)
+	if not (k.SGBoxes and oh.SG) then return false end
+	local list = partBoxes(oh.SG)
+	for _, e in pairs(oh.SG.ends or {}) do
+		local a, b = SpaceGrid.PartBounds(SpaceGrid.Parts[e.t], e.pos, e.ang)
+		if a then list[#list + 1] = { a, b } end
+	end
+	local boxes = shrunk(list, -m)
+	for _, bx in ipairs(k.SGBoxes) do
+		if boxInBoxes(k, bx[1], bx[2], oh, boxes) then return true end
 	end
 	return false
 end
@@ -420,22 +499,34 @@ function SpaceGrid.KeelApartOverlap(hull)
 	end
 end
 
-timer.Create("SpaceGrid.KeelApart", 1, 0, function()
-	for hull in pairs(keeled) do
-		local k = IsValid(hull) and hull.SGKeel
-		if IsValid(k) and k.SGApart and (k.SGHolds or 0) == 0 then
-			for oh, c in pairs(k.SGApart) do
-				if not IsValid(oh) then
-					k.SGApart[oh] = nil
-				elseif not keelInHull(k, oh) then
-					-- (apart now: they touch again like any two ships; the pair going lets them collide)
-					k.SGApart[oh] = nil
-					if oh.SGApartK then oh.SGApartK[k] = nil end
-					if isPair(c) then c:Input("EnableCollisions", nil, nil, nil); c:Remove() end
-				end
+-- the two halves of a cut no longer touch keel to keel (SpaceGrid.KeelApart)
+local function unmate(k, ok)
+	if IsValid(k) and k.SGCutMate then k.SGCutMate[ok] = nil if next(k.SGCutMate) == nil then k.SGCutMate = nil end k:CollisionRulesChanged() end
+	if IsValid(ok) and ok.SGCutMate then ok.SGCutMate[k] = nil if next(ok.SGCutMate) == nil then ok.SGCutMate = nil end ok:CollisionRulesChanged() end
+end
+local function endApart(hull)
+	local k = IsValid(hull) and hull.SGKeel
+	if IsValid(k) and k.SGApart and (k.SGHolds or 0) == 0 then
+		for oh, c in pairs(k.SGApart) do
+			local ok = IsValid(oh) and oh.SGKeel
+			local mate = IsValid(ok) and k.SGCutMate and k.SGCutMate[ok]
+			if not IsValid(oh) then
+				k.SGApart[oh] = nil
+			elseif not (mate and keelNear(k, oh, 8) or not mate and keelInHull(k, oh)) then
+				-- (apart now: they touch again like any two ships; the pair going lets them collide)
+				k.SGApart[oh] = nil
+				if oh.SGApartK then oh.SGApartK[k] = nil end
+				if isPair(c) then c:Input("EnableCollisions", nil, nil, nil); c:Remove() end
+				if mate and not (ok.SGApart and ok.SGApart[hull] ~= nil) then unmate(k, ok) end
 			end
 		end
 	end
+end
+SpaceGrid.KeelEndApart = endApart
+-- (every 0.1 s, not every second: halves cut while the pilot turned met again within the second, and once a half is
+-- 4 units into the other the pair stays until they are apart again - the front swung right through the rear one)
+timer.Create("SpaceGrid.KeelApart", 0.1, 0, function()
+	for hull in pairs(keeled) do endApart(hull) end
 end)
 
 -- What the player welds onto a SpaceGrid ship (an AGP weapon, a drone platform, a crate, a Wire chip) goes with it
@@ -1989,7 +2080,10 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 				elseif hp:IsMotionEnabled() or hull.SGUnfreezeAsked then
 					-- (safety net) something else unfroze the ship one sees (another addon, a wire chip, an admin tool):
 					-- frozen again at once, its motion goes to the keel - as one moving body it could crash the game
-					local v = hp:GetVelocity()
+					-- not a wreck's: StarCore's destroy lets go of the frozen hull, its speed is 0, and the keel of a ship destroyed in
+					-- flight was stopped dead in the air - it fell straight down from there (800 -> 69, 1600 -> 0; test
+					-- wreckfast). The keel keeps its own speed and falls on along its way.
+					local v = hull.SGWreck and kp:GetVelocity() or hp:GetVelocity()
 					hull.SGUnfreezeAsked = nil
 					hp:EnableMotion(false)
 					place(k, kp, hpos, hang)
@@ -2038,6 +2132,22 @@ local function rootOf(e)
 	end
 	return e
 end
+-- too big for a Stargate's opening, whatever way it is turned: its two smallest half widths, as the gate's own fit rule
+-- measures a cross-section (AGP: StarGate.FitOpening across, StarGate.FitCorner with the corner)
+local function tooBigFor(g, hull)
+	local mn, mx = hull.SGMins, hull.SGMaxs
+	if not (mn and mx and StarGate) then return false end
+	local eh = g.EventHorizon
+	local rad = g.AGPOpeningR or (StarGate.FitGateRadius and StarGate.FitGateRadius[g:GetClass()])
+	if not rad and IsValid(eh) then local e = (eh:OBBMaxs() - eh:OBBMins()) / 2 rad = math.min(e.y, e.z) end
+	rad = rad or 106.7
+	if rad <= 1 then return false end
+	local h = (mx - mn) / 2
+	local s = { h.x, h.y, h.z }
+	table.sort(s)
+	local a, c = s[1], s[2]
+	return c > rad * (StarGate.FitOpening or 1.05) or a * a + c * c > (rad * (StarGate.FitCorner or 1.2)) ^ 2
+end
 local function keelMeets(k, o)
 	local hull = k.SGHull
 	if not IsValid(hull) then return false end
@@ -2057,9 +2167,13 @@ local function keelMeets(k, o)
 	if r.SpaceGridHull then return false end   -- (a door, seat or device of another ship: that hull is met itself)
 	-- what stands in the ship (asked when the two come near each other: what was outside then is met)
 	if middleIn(hull, o) then return false end
-	-- (a Stargate's ring never stops a ship, open or shut: the keel's blocks are coarser than the ship one sees, and a cockpit
-	-- that just fits would catch on it)
-	if o.IsStargate or r.IsStargate then return false end
+	-- (a Stargate's ring never stops a ship that fits through it, open or shut: the keel's blocks are coarser than the ship
+	-- one sees, and a cockpit that just fits would catch on it. Only a ship bigger than the opening whatever its angle
+	-- meets the ring. Judged by the ship's own size, never by how it lies now: asked at its angle, a shuttle that tipped
+	-- on the ring counted as too big and was held there - AGP's gatefit 6b)
+	--
+	--
+	if o.IsStargate or r.IsStargate then return tooBigFor(o.IsStargate and o or r, hull) end
 	if o.IsRamp and k.SGRampFree then return false end
 	local p = o:GetPhysicsObject()
 	local mt, so = o:GetMoveType(), o:GetSolid()
@@ -2076,7 +2190,7 @@ hook.Add("ShouldCollide", "SpaceGrid.Keel", function(a, b)
 	if o:IsWorld() then return true end
 	-- (docked in a bigger ship with StarCore: it does not touch that ship - StarCore's own rule, sv_dock.lua)
 	if (k.StarCoreDockOn and k.StarCoreDockOn[o]) or (o.StarCoreDockOn and o.StarCoreDockOn[k]) then return false end
-	if o.SpaceGridKeel then return false end
+	if o.SpaceGridKeel then return (k.SGCutMate and k.SGCutMate[o] or o.SGCutMate and o.SGCutMate[k]) == true end
 	if o.SpaceGridHull then return o ~= k.SGHull end
 	if string.StartWith(o:GetClass(), "func_") then return true end
 	return keelMeets(k, o)
