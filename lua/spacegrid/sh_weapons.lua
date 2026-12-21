@@ -1,9 +1,9 @@
 -- SpaceGrid: the kit's own guns. A gun is a part (its fixed foot, drawn with the hull) and a device on it
--- (spacegrid_weapon and its kinds, lua/entities): the head turns round the part's axis out of the hull, the
--- barrels rise on a pivot in the head. A ship's pilot and gunners fire them through StarCore like any ship weapon (Wire
--- inputs Fire, Active, Vector, Entity: crosshair, radar target, auto-defence); Wire alone works too. Shots are bolts the
--- server flies tick by tick (no entity each): they pass the own ship and its shield,
--- stop on other shields (Ascension Gates' shields) and hurt what they hit; the clients draw them (effects
+-- (spacegrid_weapon and its kinds, lua/entities): the head turns round the part's axis out of the hull,
+-- the barrels rise on a pivot in the head. A ship's pilot and gunners fire them through StarCore like any ship weapon
+-- (Wire inputs Fire, Active, Vector, Entity: crosshair, radar target, auto-defence); Wire alone works too. Shots are
+-- bolts the server flies tick by tick (no entity each): they pass the own ship and its
+-- shield, stop on other shields (Ascension Gates' shields) and hurt what they hit; the clients draw them (effects
 -- spacegrid_bolt, _hit).
 
 SpaceGrid.Weapons = SpaceGrid.Weapons or {}

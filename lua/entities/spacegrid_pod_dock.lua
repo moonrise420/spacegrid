@@ -22,6 +22,7 @@ ENT.DoNotDuplicate = true      -- a pasted hull makes its devices itself
 ENT.PhysgunDisabled = true
 ENT.SpaceGridDoor = true       -- for the build tool and the Remover it stands for its ship, as a door does
 ENT.SGShipWeapon = false       -- not a gun: StarCore's fire control leaves it alone
+ENT.SGCarries = true           -- who stands on it is carried with the ship (spacegrid_boarding.lua, SetupMove)
 ENT.RenderGroup = RENDERGROUP_OPAQUE
 
 -- the moving pieces (contract.md section 4): hinge, the way the piece's outside faces when shut; open by OPEN deg
@@ -77,9 +78,24 @@ function ENT:Initialize()
 	end
 end
 
--- rays only (the Use key, the Wire tool): nobody bumps into it, the part's own box is the solid one
+-- rays (the Use key, the Wire tool): the whole dock. Walking players: the docked pod's own boxes - one can stand on it
+-- (a player fell through it); an empty dock, or a pod still sliding in, stops nobody. (a player's
+-- box is given by his feet, not its middle: spacegrid_boarding.lua)
+local lift = Vector()
 function ENT:TestCollision(start, delta, isbox, extents)
-	if isbox then return end
+	if isbox then
+		local pod = self:GetPod()
+		local K = kinds()[self:GetKind()]
+		if not (extents and K and K.solid and IsValid(pod)) or pod:GetState() ~= SpaceGrid.Pod.DOCKED or pod:GetLocalPos():DistToSqr(K.dock) > 4 then return end
+		lift.z = extents.z
+		local st, best = start + lift, nil
+		for _, b in ipairs(K.solid) do
+			local h = SpaceGrid.BoxHit(self, st, delta, isbox, extents, b[1], b[2])
+			if h and (not best or h.Fraction < best.Fraction) then best = h end
+		end
+		if best then best.HitPos = best.HitPos - lift end
+		return best
+	end
 	local mn, mx = self:GetCollisionBounds()
 	return SpaceGrid.BoxHit(self, start, delta, isbox, extents, mn, mx)
 end

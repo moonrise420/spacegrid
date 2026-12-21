@@ -433,8 +433,8 @@ function SpaceGrid.BoxHit(ent, start, delta, isbox, extents, mn, mx)
 	if hit then return { HitPos = hit, Fraction = frac, Normal = normal } end
 end
 
--- (the cause was the physics' pair list of a moving body; a hull now follows its keel as a shadow and has no such list
--- - sv_keel.lua. The guard stays for very big ships, where building and drawing get slow.)
+-- (the cause was the physics' pair list of a moving body; a hull now follows its keel as a shadow and has no such
+-- list - sv_keel.lua. The guard stays for very big ships, where building and drawing get slow.)
 SpaceGrid.MaxPieces = SpaceGrid.MaxPieces or 4000
 function SpaceGrid.TooBig(ent)
 	return IsValid(ent) and ent.SpaceGridHull == true and (ent.SGPieces or 0) > SpaceGrid.MaxPieces

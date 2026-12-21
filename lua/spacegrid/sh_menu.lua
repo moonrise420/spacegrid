@@ -3,13 +3,19 @@
 -- part no rule fits lands in "Other parts", so nothing can vanish from the menus - and the test suite fails until
 -- the new part has got its place here., in "Rooms" he looks for whole rooms, not single cells. So Rooms
 -- holds the complete rooms and domes; the single room cells and furnished wall cells moved to "Advanced" at the end.
--- cockpits first, then rooms, then corridors - and the bridges of whole rooms with the cockpits. Titles are
--- kept to one or two words (short and quick to read); the tree cuts long ones off.
+-- cockpits first, then rooms, then corridors - and the bridges of whole rooms with the cockpits. one main
+-- group for everything that is an engine, split inside it; the pods stand together. A part in SpaceGrid.MenuHidden is
+-- not offered any more, but stays a part: ships that have it keep it. Titles are kept to one or two words (short and
+-- quick to read); the tree cuts long ones off.
 --
+SpaceGrid.MenuHidden = {
+	o_pod = true,                                            -- the old pod that was only looks: the three real pods took its place
+	o_leg_up = true, o_leg2_up = true, o_leg3_up = true,     -- the folded state of the landing legs (sv_gear.lua swaps them)
+}
 SpaceGrid.Menu = {
 	{ key = "ships", title = "Ship shapes", groups = {
-		{ key = "fronts", title = "Cockpits", ids = { "_cockpit2?$", "_bridge$", "_nose$", "^r_gatebridge$" } },   -- (the bridges of whole rooms too: they fly the ship)
-		{ key = "engines", title = "Engines", ids = { "^%a+_engine2?$", "_tail$" }, no = { "^o_" } },
+		{ key = "fronts", title = "Cockpits", ids = { "_cockpit2?$", "_bridge$", "^r_gatebridge$" } },   -- (the bridges of whole rooms too: they fly the ship)
+		{ key = "noses", title = "Noses", ids = { "_nose$" } },
 	} },
 	{ key = "rooms", title = "Rooms", groups = {
 		{ key = "complete", title = "Complete rooms", ids = { "^r_gate" } },   -- (r_gate...: the Gate Halls)
@@ -23,6 +29,10 @@ SpaceGrid.Menu = {
 		{ key = "hall_xxl", title = "Great halls XXL", ids = { "^xxl_straight", "^xxl_corner$", "^xxl_tee$", "^xxl_cross$" } },
 		{ key = "crawl", title = "Crawl ways", ids = { "^c_" } },
 	} },
+	{ key = "engines", title = "Engines", groups = {
+		{ key = "engines", title = "Stern", ids = { "^%a+_engine2?$", "_tail$" }, no = { "^o_" } },
+		{ key = "o_drive", title = "Add-on", ids = { "^o_nacelle$", "^o_ring$", "^o_thruster$" } },
+	} },
 	{ key = "glass", title = "Glass", groups = {
 		{ key = "glass", title = "Windows", ids = { "_window2?$", "_skylight$", "_glass$", "_glassfloor$", "_endwin$" }, no = { "^r" } },
 	} },
@@ -33,17 +43,18 @@ SpaceGrid.Menu = {
 		{ key = "flatdoors", title = "Flat hangar doors", ids = { "_shuttercap$", "_blastcap$", "_jawscap$", "_autocap$" } },
 	} },
 	{ key = "ends", title = "Ends", groups = {
-		{ key = "ends", title = "End caps", ids = { "_cap$", "_glasscap$", "_fieldcap$" } },
+		{ key = "ends", title = "End caps", ids = { "_cap$", "_glasscap$", "_fieldcap$" }, no = { "^o_" } },
 		{ key = "adapters", title = "Adapters", ids = { "_adapter$", "_wall$" } },
 	} },
 	{ key = "outside", title = "Outside", groups = {
 		{ key = "o_wings", title = "Wings", ids = { "^o_wing", "^o_fin" } },
 		{ key = "o_gear", title = "Landing gear", ids = { "^o_leg", "^o_skid$" } },
-		{ key = "o_drive", title = "Thrusters", ids = { "^o_thruster$", "^o_nacelle$", "^o_ring$", "^o_intake$" } },
-		{ key = "o_weapons", title = "Weapons", ids = { "^o_turret$", "^o_cannon$", "^o_gun", "^o_turret_", "^o_railbat$", "^o_missiles$", "^o_pd$", "^o_harpoon$", "^o_lance_", "^o_boarding$", "^o_phasetube$", "^o_minelayer$", "^o_shield$" } },
-		{ key = "o_sensors", title = "Antennas", ids = { "^o_dish$", "^o_mast", "^o_whips$", "^o_radome$", "^o_lamp$" } },
-		{ key = "o_struct", title = "Structure", ids = { "^o_truss", "^o_plate$", "^o_slope$", "^o_ridge$", "^o_blister$", "^o_catwalk$", "^o_ladder$", "^o_arm$", "^o_tower$", "^o_hatch$" } },
-		{ key = "o_util", title = "Utility", ids = { "^o_solar", "^o_radiator$", "^o_tank$", "^o_crate$", "^o_pipes$", "^o_vent$", "^o_pod$", "^o_pod_" } },
+		{ key = "o_weapons", title = "Weapons", ids = { "^o_turret$", "^o_cannon$", "^o_gun", "^o_turret_", "^o_railbat$", "^o_missiles$", "^o_pd$", "^o_harpoon$", "^o_lance_", "^o_phasetube$", "^o_minelayer$" } },
+		{ key = "o_pods", title = "Escape pods", ids = { "^o_pod_" } },
+		{ key = "o_dock", title = "Docking", ids = { "^o_boarding$", "^o_arm$" } },
+		{ key = "o_sensors", title = "Antennas", ids = { "^o_dish$", "^o_mast", "^o_whips$", "^o_radome$" } },
+		{ key = "o_struct", title = "Structure", ids = { "^o_truss", "^o_plate$", "^o_slope$", "^o_ridge$", "^o_blister$", "^o_catwalk$", "^o_ladder$", "^o_tower$", "^o_hatch$", "^o_intake$" } },
+		{ key = "o_util", title = "Utility", ids = { "^o_shield$", "^o_solar", "^o_radiator$", "^o_lamp$", "^o_tank$", "^o_crate$", "^o_pipes$", "^o_vent$", "^o_pod$" } },
 	} },
 	{ key = "advanced", title = "Advanced", groups = {
 		{ key = "room1", title = "One deck", ids = { "^r_centre", "^r_edge$", "^r_corner$", "^r_window$", "^r_door2?$", "^r_skylight$", "^r_pillar$" } },
@@ -51,7 +62,8 @@ SpaceGrid.Menu = {
 		{ key = "room4", title = "Four decks", ids = { "^r4_" } },
 		{ key = "f_command", title = "Command", ids = { "^r2?_console$", "^r2?_table$", "^r_captain$", "^r_nav$", "^r_holo$", "^r_desk$", "^r_screen$", "^r_servers$" } },
 		{ key = "f_crew", title = "Crew", ids = { "^r2?_bunk$", "^r2?_locker$", "^r_bed$", "^r2?_sofa$", "^r2?_galley$", "^r_bar$", "^r_wash$", "^r_seats$", "^r_cryo$" } },
-		{ key = "f_med", title = "Medical", ids = { "^r2?_medbed$", "^r_lab$", "^r_brig$", "^r_armoury$" } },
+		{ key = "f_med", title = "Medical", ids = { "^r2?_medbed$", "^r_lab$" } },
+		{ key = "f_security", title = "Security", ids = { "^r_brig$", "^r_armoury$" } },
 		{ key = "f_engine", title = "Engineering", ids = { "^r_core$", "^r_generator$", "^r2?_bench$", "^r_pipes$", "^r_tanks$", "^r_breakers$", "^r_pad$", "^r2_reactor$" } },
 		{ key = "f_cargo", title = "Cargo", ids = { "^r2?_rack$", "^r_cargo$" } },
 	} },
@@ -91,7 +103,7 @@ local SIZE = { s = 1, m = 2, l = 3, xl = 4, xxl = 5 }
 function SpaceGrid.MenuList()
 	local by = {}
 	for id, def in pairs(SpaceGrid.Parts) do
-		if def.family == "hull" then
+		if def.family == "hull" and not SpaceGrid.MenuHidden[id] then
 			local g = SpaceGrid.MenuGroup(id)
 			by[g.key] = by[g.key] or {}
 			table.insert(by[g.key], def)
@@ -113,7 +125,7 @@ function SpaceGrid.MenuList()
 					if (a.order or 0) ~= (b.order or 0) then return (a.order or 0) < (b.order or 0) end
 					return a.id < b.id
 				end)
-				sec.groups[#sec.groups + 1] = { key = g.key, title = g.title, parts = list }
+				sec.groups[#sec.groups + 1] = { key = g.key, title = g.title, sec = key, parts = list }
 			end
 		end
 		if #sec.groups > 0 then out[#out + 1] = sec end

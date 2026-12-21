@@ -39,7 +39,10 @@ P.DOCKED, P.BOOST, P.FLY, P.LANDED = DOCKED, BOOST, FLY, LANDED
 --  open); brake, touch: the drop pod's braking jets and its speed on the ground free: seconds it does not
 --  touch its own ship; eye: the window view (just past the nose: the pods have no inside - from within the model one saw
 --  loose bits of its shell); mid, cam: the camera from behind rays: the dock's box for the Use key
---  and the Wire tool (dock space: from just inside the wall to the pod's front)
+--  and the Wire tool (dock space: from just inside the wall to the pod's front) solid: the docked pod's own boxes
+--  (dock space): a player stands on it and walks against it (spacegrid_pod_dock.lua) level: its window view keeps
+--  level and turns freely (the drop pod's sitters look across it: with their own view one saw the armour slabs from
+--  within, and a pod on a side wall was seen lying on its side)
 local X, Z = Vector(1, 0, 0), Vector(0, 0, 1)
 P.Kinds = {
 	capsule = {
@@ -51,6 +54,7 @@ P.Kinds = {
 		up = X, descent = 140,
 		free = 1.0, eye = Vector(92, 0, 0), mid = Vector(40, 0, 0), cam = 240,
 		rays = { Vector(-10, -44, -44), Vector(94, 44, 44) },
+		solid = { { Vector(12, -22, -22), Vector(78, 22, 22) }, { Vector(78, -14, -14), Vector(91, 14, 14) } },
 	},
 	lifeboat = {
 		model = "models/spacegrid/pod_lifeboat.mdl", mass = 275,
@@ -64,6 +68,7 @@ P.Kinds = {
 		up = Z, descent = 140,
 		free = 2.0, eye = Vector(94, 0, 8), mid = Vector(0, 0, 0), cam = 400,
 		rays = { Vector(-10, -26, -47), Vector(80, 150, 47) },
+		solid = { { Vector(12, -22, -31), Vector(77, 104, 29) }, { Vector(12, 104, -31), Vector(77, 146, 6) } },
 	},
 	drop = {
 		model = "models/spacegrid/pod_drop.mdl", mass = 405,
@@ -74,8 +79,10 @@ P.Kinds = {
 		flames = { { pos = Vector(-8, 0, 0), r = 11 } },
 		jets = { Vector(84, 29.7, 29.7), Vector(84, -29.7, 29.7), Vector(84, -29.7, -29.7), Vector(84, 29.7, -29.7) },
 		up = -X, descent = 900, brake = 1100, touch = 70, slabs = true,
-		free = 1.0, eye = Vector(26, 0, 0), mid = Vector(55, 0, 0), cam = 330,
+		free = 1.0, eye = Vector(144, 0, 0), level = true, mid = Vector(55, 0, 0), cam = 330,
 		rays = { Vector(-10, -54, -54), Vector(140, 54, 54) },
+		solid = { { Vector(14, -32, -32), Vector(56, 32, 32) }, { Vector(56, -41, -41), Vector(104, 41, 41) },
+			{ Vector(104, -26, -26), Vector(122, 26, 26) }, { Vector(122, -10, -10), Vector(135, 10, 10) } },
 	},
 }
 for k, K in pairs(P.Kinds) do K.kind = k end
@@ -707,18 +714,28 @@ else
 		end
 		return 0
 	end
+	-- (docked: out of the ship where the dock points sideways, else along the pod's z)
+	local function outOf(pod)
+		local d = pod:GetForward()
+		if d.x * d.x + d.y * d.y < 0.04 then d = pod:GetUp() end
+		return Vector(d.x, d.y, 0):Angle().y
+	end
+	-- does the mouse turn our own level camera now (behind the pod, or a level window view)
+	local function ownCam(pod) return third or (IsValid(pod) and P.KindOf(pod).level == true) end
 	hook.Add("Think", "SpaceGrid.PodView", function()
 		local v, pod = podSeat(LocalPlayer())
 		local st = IsValid(pod) and pod:GetState() or nil
 		if v ~= lastSeat or (st ~= lastState and (lastState == DOCKED or st == DOCKED)) then
 			third = st ~= nil and st ~= DOCKED
-			if third then cam = Angle(18, headingOf(pod), 0) end
+			if third then cam = Angle(18, headingOf(pod), 0)
+			elseif st == DOCKED then cam = Angle(4, outOf(pod), 0) end
 		end
 		lastSeat, lastState = v, st
 	end)
 	local cvYaw, cvPitch = GetConVar("m_yaw"), GetConVar("m_pitch")
 	hook.Add("InputMouseApply", "SpaceGrid.PodView", function(cmd, x, y)
-		if not third or not podSeat(LocalPlayer()) then return end
+		local v, pod = podSeat(LocalPlayer())
+		if not v or not ownCam(pod) then return end
 		cam.p = math.Clamp(cam.p + y * (cvPitch and cvPitch:GetFloat() or 0.022), -80, 85)
 		cam.y = math.NormalizeAngle(cam.y - x * (cvYaw and cvYaw:GetFloat() or 0.022))
 		return true
@@ -728,7 +745,9 @@ else
 		if bind:find("impulse 100", 1, true) then
 			third = not third
 			local _, pod = podSeat(ply)
-			if third and IsValid(pod) then cam = Angle(18, headingOf(pod), 0) end
+			if IsValid(pod) and ownCam(pod) then
+				cam = Angle(third and 18 or 4, pod:GetState() == DOCKED and not third and outOf(pod) or headingOf(pod), 0)
+			end
 			return true
 		end
 	end)
@@ -737,6 +756,12 @@ else
 		if not v or not IsValid(pod) then return end
 		local K = P.KindOf(pod)
 		local a = cam
+		if not third and K.level then
+			-- (not into the ground under a ship that stands low)
+			local eye = pod:LocalToWorld(K.eye)
+			local tr = util.TraceLine({ start = pod:LocalToWorld(K.mid), endpos = eye, mask = MASK_SOLID_BRUSHONLY })
+			return { origin = tr.Hit and (tr.HitPos + tr.HitNormal * 6) or eye, angles = a, fov = fov, drawviewer = false }
+		end
 		if not third then
 			return { origin = pod:LocalToWorld(K.eye), angles = angles, fov = fov, drawviewer = false }
 		end

@@ -24,6 +24,7 @@ ENT.DoNotDuplicate = true      -- a pasted hull makes its devices itself
 ENT.PhysgunDisabled = true
 ENT.SpaceGridDoor = true       -- for the build tool and the Remover it stands for its ship, as a door does
 ENT.SGShipWeapon = false       -- not a gun: StarCore's fire control leaves it alone
+ENT.SGCarries = true           -- who stands on it is carried with the ship (SetupMove below)
 ENT.RenderGroup = RENDERGROUP_OPAQUE
 
 -- the numbers of the models (section 8), in part space (+x out)
@@ -142,7 +143,7 @@ end
 if SERVER then hook.Add("SetupMove", "SpaceGrid.BoardingWalk", function(ply, mv)
 	local g = ply:GetGroundEntity()
 	local last = ply.SGTubeWalk
-	if not (IsValid(g) and g:GetClass() == "spacegrid_boarding") or ply:InVehicle() or ply:GetMoveType() ~= MOVETYPE_WALK then
+	if not (IsValid(g) and g.SGCarries) or ply:InVehicle() or ply:GetMoveType() ~= MOVETYPE_WALK then
 		if last then ply.SGTubeWalk = nil end
 		return
 	end
@@ -338,8 +339,6 @@ if SERVER then
 	function ENT:SGSeal()
 		local a = self.SGA
 		a.sealed = true
-		local snd = self:SGSounds()
-		if snd then SpaceGrid.Play(self:LocalToWorld(Vector(LIP + a.d, 0, 0)), snd.seal, 75, 0.7) end
 		local h = a.o
 		local key, shut, port
 		if a.openKey then
@@ -348,6 +347,9 @@ if SERVER then
 			key, shut, port = self:SGFindEntry(h, a.d)
 		end
 		if not key then return end
+		-- (the hiss of the seal only where a way opens: on a plain wall it sounded as if air got out)
+		local snd = self:SGSounds()
+		if snd then SpaceGrid.Play(self:LocalToWorld(Vector(LIP + a.d, 0, 0)), snd.seal, 75, 0.7) end
 		if shut then
 			SpaceGrid.SetEndOpen(h, key, true)
 			a.entry = { h = h, key = key, port = port }

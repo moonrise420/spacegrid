@@ -1,4 +1,4 @@
--- SpaceGrid: hull breaches on the client (sv_breach.lua) - the look the owner approved (concepts_: breach_outside /
+-- SpaceGrid: hull breaches on the client (sv_breach.lua) - the look the author approved (concepts_: breach_outside /
 -- breach_inside / patch_outside / patch_inside; models breach1..3, breach1..3_mask, breach_patch).
 --
 -- A hole is a model set on the wall (petals bent outwards, torn lining, cables) AND a real opening: one looks through it

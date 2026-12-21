@@ -3,8 +3,8 @@
 -- the parts of one block of space (CELL units) become a few merged meshes, one per material, and their single
 -- models go away. A part that is touched (added to, taken off) turns its block back into single models at once,
 -- so building never waits for a bake; baking runs in small slices of a frame.
--- Switch: spacegrid_mesh 0 / 1 (client), on by default: measured 45 -> 249 fps at 2197 parts, 148 -> 254 fps on
--- 256 real kit parts, close-up pictures compared with the single models.
+-- Switch: spacegrid_mesh 0 / 1 (client), on by default: measured 45 -> 249 fps at 2197 parts, 148 -> 254 fps
+-- on 256 real kit parts, close-up pictures compared with the single models.
 local cv = CreateClientConVar("spacegrid_mesh", "1", true, false, "SpaceGrid: draw ships that are left alone as a few merged meshes (1) or one model per part (0)")
 
 local CELL = 512         -- a block of space that is baked as one (64 S cells)
@@ -301,8 +301,8 @@ local function bakeChunk(hull, key, change)
 					local src = md.buf
 					for i = 1, md.nv do
 						-- A mesh may not pass the engine's limit of 65535 corners: the game crashed when a block with the
-						-- command deck and the great glass dome grew one material's mesh past it (the split used to come only
-						-- between two whole models). So: split between two triangles.
+						-- command deck and the great glass dome grew one material's mesh past it (the split used to come
+						-- only between two whole models). So: split between two triangles.
 						if i % 3 == 1 and n + 3 > MAXV then
 							g.n = n
 							flush(g)

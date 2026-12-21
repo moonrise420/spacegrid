@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.1
+**Fixed**
+- Docked escape pods are solid: a player stands on them and rides along when the ship moves.
+- The drop pod has a clear, level view while it is still docked; before, the view sat inside its own armour.
+- Outside ladders can be climbed: walk at the rungs and hold forward, back goes down, Jump lets go. Ladders above each other run on. Ladder shafts climb this way too, no need to look up or down any more; there, hold Jump to let go.
+- Glass domes are solid: the hub's dome and the small dome room had no solid glass, the big domes were open at the very top.
+- The boarding tube hisses only when a way really opens, not on a plain wall.
+
+**Changed**
+- Menu: all engines in one main group (Stern, Add-on). New groups for noses, escape pods, docking and security.
+- The three escape pods are named by what they are, with their seats: Escape pod, Lifeboat, Drop pod.
+- The old escape pod that was only decoration is no longer in the menu. Ships that have it keep it.
+
 ## 0.4.0
 **Paint**
 - New Paint tool (Build category, or hold C and right-click a part): colour, any texture of the game, or both.

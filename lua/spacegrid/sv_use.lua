@@ -8,10 +8,10 @@ local TAP_DOOR = 1.5  -- (on a door, a gate or a switch)
 local REACH = 220
 local USE_REACH = 128   -- (E without the tool gun: the game's own Use reached a field that was on 104 away)
 
--- (and E did nothing on an iris hatch) A field that is off and an open door keep only a thin strip one had to hit exactly
--- (on the sill, over the doorway); a door opens as one comes near. So E - and R of the build tool - take the door or
--- field whose opening the line from the eyes goes through, within reach, when nothing else stands in the way before it.
--- Returns it and how far it is.
+-- (and E did nothing on an iris hatch) A field that is off and an open door keep only a thin strip one had to hit
+-- exactly (on the sill, over the doorway); a door opens as one comes near. So E - and R of the build tool - take
+-- the door or field whose opening the line from the eyes goes through, within reach, when nothing else stands in the
+-- way before it. Returns it and how far it is.
 --
 local SHEETS = { "spacegrid_door", "spacegrid_field" }
 function SpaceGrid.SheetOnRay(start, dir, reach, filter)

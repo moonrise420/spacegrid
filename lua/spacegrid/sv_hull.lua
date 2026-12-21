@@ -66,19 +66,19 @@ local function giveWelds(hull, list)
 end
 
 -- A wall that comes where a player stands (a joint shut, an end made by taking a part away) held him in it (round 5 of
--- the night loop: standing in the hangar joint of two halls, the second hall taken away - stuck in the first one's
--- new hangar wall). So after a new body, a player standing in one of the ship's end walls is moved to the nearest free
--- spot beside it. Only players at the walls are looked at; noclip and seated players are left alone.
--- (hunt_buildend: an end cap built where a player and a citizen stood - both stayed inside its wall, the player could
--- not move. So the parts just built are looked at too (`added`, from the list of changes), and NPCs as well. A loose crate
--- there was held in the wall for 1.5 s, then thrown out of the ship: loose props too - only those neither welded, frozen
--- nor parented; a prop put into a wall on purpose is fixed in place and stays. One the ship holds still in flight because
--- it lies at rest (sv_keel.lua) is loose too: in the wall 203 ticks, single player, hunt_buildend.) (hunt_citstand:
--- a citizen who stood where the new body came was moved out of it - and 0.3 s later fell through the deck and out of the
--- ship. The game's own unstick helper for NPCs (physics_npc_solver), made because the body came around him, switches off
--- his collisions with the ship and keeps them off while his box touches it: as he falls, all the way through the floor.
--- Moved clear, his helper is taken away, which switches them on again - looked for over a second, the game makes it a
--- step later.)
+-- the night loop: standing in the hangar joint of two halls, the second hall taken away - stuck in the first
+-- one's new hangar wall). So after a new body, a player standing in one of the ship's end walls is moved to the
+-- nearest free spot beside it. Only players at the walls are looked at; noclip and seated players are left alone.
+-- (hunt_buildend: an end cap built where a player and a citizen stood - both stayed inside its wall, the player
+-- could not move. So the parts just built are looked at too (`added`, from the list of changes), and NPCs as well. A
+-- loose crate there was held in the wall for 1.5 s, then thrown out of the ship: loose props too - only those neither
+-- welded, frozen nor parented; a prop put into a wall on purpose is fixed in place and stays. One the ship holds still in
+-- flight because it lies at rest (sv_keel.lua) is loose too: in the wall 203 ticks, single player, hunt_buildend.)
+-- (hunt_citstand: a citizen who stood where the new body came was moved out of it - and 0.3 s later fell through the deck
+-- and out of the ship. The game's own unstick helper for NPCs (physics_npc_solver), made because the body came around
+-- him, switches off his collisions with the ship and keeps them off while his box touches it: as he falls, all the way
+-- through the floor. Moved clear, his helper is taken away, which switches them on again - looked for over a second, the
+-- game makes it a step later.)
 local function dropSolvers(hull, npcs)
 	local name = "SpaceGrid.Solvers" .. hull:EntIndex()
 	timer.Create(name, 0.05, 20, function()
@@ -696,10 +696,10 @@ function SpaceGrid.MergeAt(a, b, opos, oang)
 	return true, pids
 end
 
--- Undo, the way the game's own undo of a weld goes: undoing a join cuts the ships apart again where they are now (the
--- parts that came with the join become a ship of their own); undoing a cut puts the cut-off pieces back onto the
--- ship where they were - wherever they flew since - with what is welded to them. Each returns true, or false + why.
---
+-- Undo, the way the game's own undo of a weld goes: undoing a join cuts the ships apart again where they are now
+-- (the parts that came with the join become a ship of their own); undoing a cut puts the cut-off pieces back onto
+-- the ship where they were - wherever they flew since - with what is welded to them. Each returns true, or false +
+-- why.
 function SpaceGrid.UndoJoin(hull, pids)
 	if not IsValid(hull) or not hull.SG then return false, "no such part" end
 	local alive = {}
@@ -832,11 +832,11 @@ hook.Add("CanTool", "SpaceGrid.Remover", function(ply, tr, mode, _, button)
 end)
 
 
--- Crossbow bolts. A bolt that hits a ship is taken away by the game at once, without a mark (the game treats the ship
--- as a body that takes damage: a thwack, gone) - in a map's wall a bolt sticks. So it looked as if it flew through.
--- Now a bolt that hits a ship, its glass, a door or a field of it sticks in it as in a wall: the crossbow's own bolt
--- model where it hit, riding on the ship, and the wall's sound. The damage it does is not changed.
---
+-- Crossbow bolts. A bolt that hits a ship is taken away by the game at once, without a mark (the game treats the
+-- ship as a body that takes damage: a thwack, gone) - in a map's wall a bolt sticks. So it looked as if it flew
+-- through. Now a bolt that hits a ship, its glass, a door or a field of it sticks in it as in a wall: the
+-- crossbow's own bolt model where it hit, riding on the ship, and the wall's sound. The damage it does is not
+-- changed.
 local BOLT_MODEL, BOLT_KEEP, BOLT_MAX = "models/crossbow_bolt.mdl", 20, 24
 local stuckBolts = {}
 hook.Add("EntityTakeDamage", "SpaceGrid.BoltSticks", function(ent, dmg)

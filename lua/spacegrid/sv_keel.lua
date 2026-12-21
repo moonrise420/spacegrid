@@ -187,8 +187,8 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 		local frozen = state == nil or state.frozen or SpaceGrid.TooBig(hull)
 		phys:EnableGravity(state == nil or state.grav ~= false)
 		-- (the author's play test: E+R cut a flying 4-hall ship and the game crashed in the physics, in the same place
-		-- as the old big-ship crash.) A new keel body lies right inside its own hull, and the no-collide link between the
-		-- two can only be made a tick later: moving in that tick, the keel's big blocks pushed into hundreds of the
+		-- as the old big-ship crash.) A new keel body lies right inside its own hull, and the no-collide link between
+		-- the two can only be made a tick later: moving in that tick, the keel's big blocks pushed into hundreds of the
 		-- hull's pieces at once. So a new keel stays frozen until its links are made; then it gets the motion the ship
 		-- had (SpaceGrid.KeelWant can change that, a cut piece takes its old ship's).
 		phys:EnableMotion(false)
@@ -200,9 +200,9 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 	end
 	SpaceGrid.KeelHold(k)
 	-- The keel must not touch its own hull: the hull is frozen, and the game never asks ShouldCollide about a frozen
-	-- body - the keel was pushed out of its own ship and crept away (keelown). The physics' own no-collide link between
-	-- the two does it; it names the bodies, so it is made anew with every new body (one tick later, after the old one
-	-- is gone). The same for the links to the other half of a cut ship (SpaceGrid.KeelApart).
+	-- body - the keel was pushed out of its own ship and crept away (keelown). The physics' own no-collide link
+	-- between the two does it; it names the bodies, so it is made anew with every new body (one tick later, after the
+	-- old one is gone). The same for the links to the other half of a cut ship (SpaceGrid.KeelApart).
 	for _, c in ipairs(constraint.FindConstraints(k, "NoCollide") or {}) do
 		if IsValid(c.Constraint) and (c.Ent1 == hull or c.Ent2 == hull) then
 			-- (out of their lists at once: still listed when the new one is made, the game says there is one already and
@@ -704,11 +704,11 @@ local function nearShips(hull, k, kp)
 	end
 	for oh, c in pairs(near) do if not IsValid(oh) then near[oh] = nil end end
 end
--- A smaller ship flying in this one's hall (test hunt_hangar: let go from its dock in flight it was slower than the carrier,
--- slid back and went through the hall's back wall - its keel meets the real walls, and those are put somewhere new each
--- step). Where its middle crossed a wall of this ship since the last step it is put back; where a corner of its box is beyond
--- a wall, it is pushed in by as much (held by its middle only, its back half stood out of the back wall). Its speed into that
--- wall is taken away - it is pressed against the wall and goes along, as in a real hangar.
+-- A smaller ship flying in this one's hall (test hunt_hangar: let go from its dock in flight it was slower than the
+-- carrier, slid back and went through the hall's back wall - its keel meets the real walls, and those are put somewhere new
+-- each step). Where its middle crossed a wall of this ship since the last step it is put back; where a corner of its box is
+-- beyond a wall, it is pushed in by as much (held by its middle only, its back half stood out of the back wall). Its speed
+-- into that wall is taken away - it is pressed against the wall and goes along, as in a real hangar.
 local function pushShip(hull, kp, oh, ok, okp, d, n)
 	okp:SetPos(okp:GetPos() + d, true)
 	ok:SetPos(ok:GetPos() + d)
@@ -1016,9 +1016,9 @@ end
 -- Frozen things lying in a parked ship (a crate frozen with the physgun in a hall): frozen, the keel's rule is never
 -- asked about them - flying off, the keel would push against them. While the ship is parked, what is frozen in it - lies
 -- in it, or reaches into it (a ship built or let go inside a wall; the physics threw it out of the world) - gets a
--- collision pair with the keel; it stays where it was frozen (frozen is frozen) and the ship flies off through it. Once it
--- is out of the ship the pair goes: a frozen thing flown into is a hit. (before, whatever's box touched the ship's
--- box counted - a ship parked inside the box of a Ha'tak or of the Dakara building flew through it.)
+-- collision pair with the keel; it stays where it was frozen (frozen is frozen) and the ship flies off through it. Once
+-- it is out of the ship the pair goes: a frozen thing flown into is a hit. (before, whatever's box touched the
+-- ship's box counted - a ship parked inside the box of a Ha'tak or of the Dakara building flew through it.)
 function SpaceGrid.LyingIn(hull, letGoNow)
 	local k = hull.SGKeel
 	local kp = IsValid(k) and k:GetPhysicsObject()
@@ -1053,9 +1053,9 @@ function SpaceGrid.LyingIn(hull, letGoNow)
 	end
 end
 -- A rider that its own addon moved since it was last placed (a ZPM hub slides its ZPMs in and out, places a new one in
--- its slot, pops one out): that is its new place in the ship, not a mistake to undo. ZPMs on a hub on a SpaceGrid ship
--- were held where they were first seen - only one slid in, others sat over the slots or frozen somewhere on the
--- hub, one doubled.
+-- its slot, pops one out): that is its new place in the ship, not a mistake to undo. ZPMs on a hub on a SpaceGrid
+-- ship were held where they were first seen - only one slid in, others sat over the slots or frozen somewhere
+-- on the hub, one doubled.
 local function movedByCode(e, r)
 	if not r.wp then return false end
 	if e:GetPos():DistToSqr(r.wp) > 0.01 then return true end
@@ -1071,8 +1071,8 @@ local function placeRiders(hull, pos, ang)
 				hull.SGRidersAt = 0
 			else
 				-- (a jump or a teleport of the whole ship moves the rider too: not its own move - it is where it should be, or the
-				-- ship is far from where it was.: after a hyperspace jump a welded turret stood the jump's length beside the ship.)
-				--
+				-- ship is far from where it was.: after a hyperspace jump a welded turret stood the jump's length beside the
+				-- ship.)
 				if movedByCode(e, r) and r.hp and pos:DistToSqr(r.hp) < 512 * 512 and WorldToLocal(e:GetPos(), angle_zero, pos, ang):DistToSqr(r.lp) > 4 then
 					r.lp, r.la = WorldToLocal(e:GetPos(), e:GetAngles(), r.hp, r.ha)
 				end
@@ -1746,9 +1746,9 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				if carried[e] ~= hull then e.SGCarryGood = nil end   -- (a free spot of another ship says nothing here)
 				carried[e] = hull
 				-- Its own no-touch link with the keel (two crates in a Gate hall were pushed along by the keel at the
-				-- ship's speed, tick by tick, into the corners and out through the walls - the keel's block is the whole
-				-- hall, and the "keel touches only the map" rule did not hold for them). The same link the welded
-				-- riders have; made anew for a new keel body, taken off when it leaves.
+				-- ship's speed, tick by tick, into the corners and out through the walls - the keel's block is the
+				-- whole hall, and the "keel touches only the map" rule did not hold for them). The same link the
+				-- welded riders have; made anew for a new keel body, taken off when it leaves.
 				local kp = k:GetPhysicsObject()
 				-- (here - the old keel body was gone after a rebuild, and comparing with a removed body is an error: looked
 				-- at with IsValid first)
@@ -1862,9 +1862,9 @@ end
 -- A hit never makes a ship faster (faster with every bounce off the map's edge; sitting down in a ship built on uneven
 -- ground shot it into the air). The keel's blocks are boxes round the parts; pushed into the map (flying into a
 -- wall, Ctrl held on the ground, a block corner in a step of the ground when it is let go) the physics pushed them
--- out at any speed. So after each step the keel's speed may grow only as much as flying or falling can make it grow
--- in a step; more than that is cut back (the way it goes stays). Not while held with the physgun or when the ship is
--- destroyed.
+-- out at any speed. So after each step the keel's speed may grow only as much as flying or falling can make it
+-- grow in a step; more than that is cut back (the way it goes stays). Not while held with the physgun or when the
+-- ship is destroyed.
 local GROW_SPEED = 4000   -- units per second, per second (StarCore's acceleration, boost and gravity stay far below)
 local GROW_SPIN = 720     -- degrees per second, per second
 local function speedGuard(hull, k, kp)
@@ -2045,10 +2045,10 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 				-- (another ship's shut door or field is a wall for this ship: sv_doors.lua)
 				if kp:IsMotionEnabled() and not hull.SGHeldBy and SpaceGrid.SheetWall then SpaceGrid.SheetWall(hull, k, kp) end
 				if kp:IsMotionEnabled() and not hull.SGHeldBy and not k.AGPRideWith and SpaceGrid.ShieldWall then SpaceGrid.ShieldWall(hull, k, kp) end
-				-- A frozen keel touches nothing (things spawned inside a ship fell through its floor). The game asks the "keel
-				-- touches only the map and other ships" rule (ShouldCollide, below) only about moving bodies: a parked
-				-- ship's frozen keel - boxes round whole rooms - pushed a crate spawned in a room out through the floor.
-				-- Frozen, the ship one sees (the frozen hull) is all that is needed.
+				-- A frozen keel touches nothing (things spawned inside a ship fell through its floor). The game asks the
+				-- "keel touches only the map and other ships" rule (ShouldCollide, below) only about moving bodies: a
+				-- parked ship's frozen keel - boxes round whole rooms - pushed a crate spawned in a room out through the
+				-- floor. Frozen, the ship one sees (the frozen hull) is all that is needed.
 				local coll = kp:IsMotionEnabled()
 				if k.SGColl ~= coll then
 					k.SGColl = coll
@@ -2198,9 +2198,9 @@ end)
 
 -- Ramps and open gates (a play test on freespace13: no cockpit got into a gate that stands on a ramp, and
 -- out of "Spawn" one came out in the ramp, one in the hall under the map's floor). A ramp reaches up to a few dozen units
--- under its gate's middle - a ship that fits through the gate did not fit over the ramp, and out of the gate its body was
--- in the ramp and the physics pushed it out any way, also down through the floor. So near an open gate a ship passes
--- its ramp, and goes on passing it until it is out of it.
+-- under its gate's middle - a ship that fits through the gate did not fit over the ramp, and out of the gate its body
+-- was in the ramp and the physics pushed it out any way, also down through the floor. So near an open gate a ship
+-- passes its ramp, and goes on passing it until it is out of it.
 local gates, around = {}, {}   -- (around: what a ship passes near an open gate - rings and ramps)
 timer.Create("SpaceGrid.GateThings", 2, 0, function()
 	gates, around = {}, {}
@@ -2248,11 +2248,11 @@ timer.Create("SpaceGrid.RampFree", 0.1, 0, function()
 	end
 end)
 
--- A ship that comes out of a gate stands clear in front of it (and later the hall under Spawn): its rear out of the gate,
--- its bottom over the floor and the ramp there. A body that came out in the floor was pushed on down by the physics. All of
--- it moves: hull, keel, what is welded to the keel, who stands in it. (both places read before either is set: the entity's SetPos
--- moves its physics too, read after it the physics got the step twice - a ship's core, welded to the keel, swung off
--- for a few ticks and a ship docked in it with it; row 151)
+-- A ship that comes out of a gate stands clear in front of it (and later the hall under Spawn): its rear out of the
+-- gate, its bottom over the floor and the ramp there. A body that came out in the floor was pushed on down by the physics.
+-- All of it moves: hull, keel, what is welded to the keel, who stands in it. (both places read before either is set: the
+-- entity's SetPos moves its physics too, read after it the physics got the step twice - a ship's core, welded to the
+-- keel, swung off for a few ticks and a ship docked in it with it; row 151)
 --
 local function moveBy(e, delta)
 	local p = e:GetPhysicsObject()

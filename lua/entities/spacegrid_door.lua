@@ -63,8 +63,8 @@ local function tooth(w) return 8 + (w + 40) / 64 end
 -- the sheet (6 thick to each side: a thin sheet lets a fast prop slip through between two ticks)
 local function sheetBox(w, t) return Vector(-6, -w / 2, -t / 2), Vector(6, w / 2, t / 2) end
 -- what stays solid of an open door: the strip over a doorway, the control panel on a gate's post
--- (a flat hangar door,: its panel stands 2.5 out of a 16 deep post and nothing of it reaches into the opening - a
--- deep gate post's box stood 10 out of the flat door's faces, unseen, just where one stands at the panel)
+-- (a flat hangar door,: its panel stands 2.5 out of a 16 deep post and nothing of it reaches into the opening -
+-- a deep gate post's box stood 10 out of the flat door's faces, unseen, just where one stands at the panel)
 local function restBox(w, t, gate, flat)
 	if gate and flat then return Vector(-11, -w / 2 - 12, -t / 2 + 34), Vector(11, -w / 2, -t / 2 + 60) end
 	if gate then return Vector(-18, -w / 2 - 12, -t / 2 + 34), Vector(18, -w / 2 + 2, -t / 2 + 60) end
@@ -184,10 +184,10 @@ if SERVER then
 				SpaceGrid.Play(self, SpaceGrid.Sounds.denied, 60, 0.5)
 				return
 			end
-			-- E goes by where the gate is going right now: opening or open - it shuts, shut or shutting - it opens, at
-			-- once, as often as one likes. (It flipped a switch the 0.2 s check read later, and that check kept it open
-			-- for a player standing at it - E then seemed to do nothing until he stepped aside; an automatic gate opened
-			-- again for who stood near.)
+			-- E goes by where the gate is going right now: opening or open - it shuts, shut or shutting - it opens,
+			-- at once, as often as one likes. (It flipped a switch the 0.2 s check read later, and that check kept it
+			-- open for a player standing at it - E then seemed to do nothing until he stepped aside; an automatic gate
+			-- opened again for who stood near.)
 			--
 			self.SGWant = not self:GetOpen()
 			if self.SGWant then
@@ -350,9 +350,9 @@ else
 		else
 			-- two leaves: closed they meet in the middle; open each has slid its own width into the wall. What leaves
 			-- the doorway is cut off: beside some doorways there is no wall to hide a leaf (the stairs' foot in the
-			-- command deck). (each leaf is a model of its own: the door's own model drawn
-			-- twice at two places came out as one leaf standing in the middle of the open doorway in some doors -)
-			--
+			-- command deck). (each leaf is a model of its own: the door's own model
+			-- drawn twice at two places came out as one leaf standing in the middle of the open doorway in some
+			-- doors -)
 			local s = smooth(f)
 			local off = w / 4 + s * (w / 2 + 1)
 			local pos = self:GetPos()

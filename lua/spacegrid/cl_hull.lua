@@ -3,9 +3,9 @@ local pending = {}   -- entity index -> { rev, total, parts = {} } while the chu
 
 -- Every model and merged-mesh helper drawn for a hull is noted here with its hull and the list that holds it. Once a
 -- second they are looked over: one whose hull is gone, or whose hull no longer holds it, is removed; one that has come
--- off its hull is hung on it again. (A player,: after deleting, one part's model stayed in the world - it looked like
--- a prop, touched nothing and did not go on "Clear everything". No way of removing found in the tests left one; this
--- catches whatever does - e.g. a full update that makes the hull entity anew on a server.) The
+-- off its hull is hung on it again. (A player,: after deleting, one part's model stayed in the world - it looked
+-- like a prop, touched nothing and did not go on "Clear everything". No way of removing found in the tests left one;
+-- this catches whatever does - e.g. a full update that makes the hull entity anew on a server.) The
 -- look-over goes a few pieces per frame (64), not all at once: all 2400 pieces of a 2048-part ship in one go took 1.5
 -- ms (2.4 ms at worst) - a small jolt once a second (measured). A round starts at most once a second.
 local owned = {}   -- model -> { hull, holder (the table that holds it), key, lpos, lang }

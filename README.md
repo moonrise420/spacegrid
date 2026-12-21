@@ -7,7 +7,7 @@ SpaceGrid is a building kit for spaceships and stations. Corridors, halls, hanga
 ## Install
 **Steam Workshop (easiest):** subscribe [there](https://steamcommunity.com/sharedfiles/filedetails/?id=3840679187).
 
-**By hand:** download `spacegrid-0.4.0.zip` from [Releases](../../releases/latest) and unpack it into
+**By hand:** download `spacegrid-0.4.1.zip` from [Releases](../../releases/latest) and unpack it into
 `garrysmod/addons/` (you get the folder `garrysmod/addons/spacegrid`).
 
 ## Bugs, problems and wishes
@@ -74,7 +74,7 @@ Pad and lane for the XL hangar: a tractor beam sets slow ships down, even while 
 
 ### On board
 - Doors open by themselves; chairs, gate panels, lamps, light switches, lifts and landing legs work with E
-- Ladder shafts: look up or down and walk forward to climb
+- Ladders inside and outside: walk at the rungs and hold forward to climb, back to go down, hold Jump to let go
 - Closed rooms hold air for PowerGrid's life support, and you don't drown in a closed ship under water
 - Loose crates and props stay where they lie while the ship flies, also in hard turns
 - Navigation console with compass, heading, position, speed and height

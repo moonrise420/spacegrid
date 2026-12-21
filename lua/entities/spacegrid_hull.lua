@@ -168,8 +168,8 @@ if SERVER then
 			if SpaceGrid.KeelWant then SpaceGrid.KeelWant(e, not frozen) else phys:EnableMotion(not frozen) if not frozen then phys:Wake() end end
 		end
 		-- pasted into another ship (a player pastes where he looks; the copy of a flying ship onto it): the two keels lay in
-		-- each other and threw both ships at 1500-1800 (hunt_pastenear) - they do not meet until apart, as the two halves of a
-		-- cut
+		-- each other and threw both ships at 1500-1800 (hunt_pastenear) - they do not meet until apart, as the two halves of
+		-- a cut
 		if SpaceGrid.KeelApartOverlap then SpaceGrid.KeelApartOverlap(e) end
 		return e
 	end, "Data")

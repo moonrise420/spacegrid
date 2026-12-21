@@ -150,7 +150,7 @@ spawnmenu.AddCreationTab("SpaceGrid", function()
 		local found = {}
 		for _, g in ipairs(all) do
 			for _, def in ipairs(g.parts) do
-				local hay, ok = string.lower(SpaceGrid.PartName(def) .. " " .. def.name .. " " .. def.id .. " " .. SpaceGrid.T("grp." .. g.key) .. " " .. g.title), true
+				local hay, ok = string.lower(SpaceGrid.PartName(def) .. " " .. def.name .. " " .. def.id .. " " .. SpaceGrid.T("grp." .. g.key) .. " " .. g.title .. " " .. SpaceGrid.T("sec." .. g.sec)), true
 				for _, w in ipairs(words) do
 					if not string.find(hay, w, 1, true) then ok = false break end
 				end
