@@ -22,6 +22,41 @@ function SpaceGrid.CreateHull(pos, ang, ply)
 	return e
 end
 
+-- the server's limits per player (settings page: spacegrid_max_ships / spacegrid_max_parts, 0 = none).
+-- SpaceGrid.OverLimit(ply, ships, parts): would `ships` more ships and `parts` more parts go past a limit? Then it tells
+-- the player and gives true. Counted: the ships the player owns and their parts.
+local cvMaxShips, cvMaxParts = GetConVar("spacegrid_max_ships"), GetConVar("spacegrid_max_parts")
+function SpaceGrid.Owned(ply)
+	local ships, parts = 0, 0
+	for _, h in ipairs(ents.FindByClass("spacegrid_hull")) do
+		if h.SGOwner == ply then
+			ships = ships + 1
+			parts = parts + (h.SG and h.SG.count or 0)
+		end
+	end
+	return ships, parts
+end
+-- (and the map's own limit: the game takes a little over 8000 things and makes no more after that - a ship would come out
+-- without its seats and doors, or without the body it flies on. So nothing new is built when only a few places are left.)
+local MAP_FULL = 7850
+function SpaceGrid.OverLimit(ply, ships, parts)
+	if ents.GetEdictCount() > MAP_FULL then
+		if IsValid(ply) then SpaceGrid.Say(ply, "say.map_full") end
+		return true
+	end
+	if not IsValid(ply) then return false end
+	local ms, mp = cvMaxShips and cvMaxShips:GetInt() or 0, cvMaxParts and cvMaxParts:GetInt() or 0
+	if ms <= 0 and mp <= 0 then return false end
+	local hs, hp = SpaceGrid.Owned(ply)
+	if ms > 0 and (ships or 0) > 0 and hs + ships > ms then SpaceGrid.Say(ply, "say.limit_ships", ms) return true end
+	if mp > 0 and (parts or 0) > 0 and hp + parts > mp then SpaceGrid.Say(ply, "say.limit_parts", mp) return true end
+	return false
+end
+-- a new ship from the spawn menu, the builder or a paste: the ship limit
+hook.Add("PlayerSpawnSENT", "SpaceGrid.Limit", function(ply, class)
+	if class == "spacegrid_hull" and SpaceGrid.OverLimit(ply, 1, 0) then return false end
+end)
+
 -- add a part at (lpos, lang) in hull space. The collision body is rebuilt by Commit.
 function SpaceGrid.AddPart(hull, typ, lpos, lang, pid)
 	local part, why = SpaceGrid.StateAdd(hull.SG, typ, lpos, lang, pid)
@@ -65,20 +100,20 @@ local function giveWelds(hull, list)
 	end
 end
 
--- A wall that comes where a player stands (a joint shut, an end made by taking a part away) held him in it (round 5 of
--- the night loop: standing in the hangar joint of two halls, the second hall taken away - stuck in the first
--- one's new hangar wall). So after a new body, a player standing in one of the ship's end walls is moved to the
--- nearest free spot beside it. Only players at the walls are looked at; noclip and seated players are left alone.
--- (hunt_buildend: an end cap built where a player and a citizen stood - both stayed inside its wall, the player
--- could not move. So the parts just built are looked at too (`added`, from the list of changes), and NPCs as well. A
--- loose crate there was held in the wall for 1.5 s, then thrown out of the ship: loose props too - only those neither
--- welded, frozen nor parented; a prop put into a wall on purpose is fixed in place and stays. One the ship holds still in
--- flight because it lies at rest (sv_keel.lua) is loose too: in the wall 203 ticks, single player, hunt_buildend.)
--- (hunt_citstand: a citizen who stood where the new body came was moved out of it - and 0.3 s later fell through the deck
--- and out of the ship. The game's own unstick helper for NPCs (physics_npc_solver), made because the body came around
--- him, switches off his collisions with the ship and keeps them off while his box touches it: as he falls, all the way
--- through the floor. Moved clear, his helper is taken away, which switches them on again - looked for over a second, the
--- game makes it a step later.)
+-- A wall that comes where a player stands (a joint shut, an end made by taking a part away) held him in it (standing
+-- in the hangar joint of two halls, the second hall taken away - stuck in the first one's new hangar wall).
+-- So after a new body, a player standing in one of the ship's end walls is moved to the nearest free spot
+-- beside it. Only players at the walls are looked at; noclip and seated players are left alone. (an end cap built
+-- where a player and a citizen stood - both stayed inside its wall, the player could not move. So the parts
+-- just built are looked at too (`added`, from the list of changes), and NPCs as well. A loose crate there was held
+-- in the wall for 1.5 s, then thrown out of the ship: loose props too - only those neither welded, frozen nor
+-- parented; a prop put into a wall on purpose is fixed in place and stays. One the ship holds still in flight because it
+-- lies at rest (sv_keel.lua) is loose too: in the wall 203 ticks, single player.) (a citizen who stood where the
+-- new body came was moved out of it - and 0.3 s later fell through the deck and out of the ship. The game's own unstick
+-- helper for NPCs (physics_npc_solver), made because the body came around him, switches off his collisions with the
+-- ship and keeps them off while his box touches it: as he falls, all the way through the floor. Moved clear, his
+-- helper is taken away, which switches them on again - looked for over a second, the game makes it a step later.)
+--
 local function dropSolvers(hull, npcs)
 	local name = "SpaceGrid.Solvers" .. hull:EntIndex()
 	timer.Create(name, 0.05, 20, function()
@@ -92,9 +127,9 @@ end
 -- A hull's new body is made where things already are (a cut: inside the old ship's keel, which still has the whole ship's
 -- shape; a seat or a jeep standing on the seam), and when the game froze it, it shoved every moving body it was made in
 -- out of it in the same moment: the front half of a ship cut in flight shot away at 3333 with a spin of 70 deg/s, a
--- chair on the seam at 3300 (tests hunt_cutback, hunt_cutcar). So each moving body in the new body's box keeps the motion
--- it had; who stands in a new wall is moved out of it the normal way (freePlayers, below). Returns a
--- function that gives them their motion back.
+-- chair on the seam at 3300. So each moving body in the new body's box keeps the motion it had; who stands in a new wall
+-- is moved out of it the normal way (freePlayers, below). Returns a function that gives them their
+-- motion back.
 function SpaceGrid.KeepMotion(hull, mn, mx, pad)
 	local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
 	for n = 0, 7 do
@@ -136,7 +171,7 @@ local function freePlayers(hull, added)
 	for _, e in ents.Iterator() do
 		if e:IsNPC() then who[#who + 1] = e
 		-- (and a car or chair from the spawn menu, standing free - whoever sits in it goes along; the ship's own seats are
-		-- parented to it., hunt_buildveh: a jeep parked in an opened end stayed inside the new end cap)
+		-- parented to it: a jeep parked in an opened end stayed inside the new end cap)
 		elseif (string.StartWith(e:GetClass(), "prop_physics") or e:IsVehicle() and not e.SpaceGridSeat) and not IsValid(e:GetParent()) and not constraint.HasConstraints(e) then
 			local ph = e:GetPhysicsObject()
 			-- (a car on a moving ship's deck is held frozen on its spot, sv_keel.lua)
@@ -171,7 +206,7 @@ local function freePlayers(hull, added)
 			if atWall and solid(p:GetPos(), onlyHull) then
 				-- (never down: under the floor a jeep was "free" and fell out of the ship, on a roof the crew went under the roof
 				-- into the hall. A loose thing may be lifted up to 48 at a spot, it falls back on the deck: a car's box reaches down
-				-- past its wheels and met the floor everywhere., hunt_buildveh)
+				-- past its wheels and met the floor everywhere.)
 				local dirs = { hull:GetForward(), -hull:GetForward(), hull:GetRight(), -hull:GetRight(), hull:GetUp() }
 				local lifts = loose[p] and { 0, 12, 24, 48 } or { 0, 12 }
 				local moved = false
@@ -205,10 +240,43 @@ local function freePlayers(hull, added)
 	if npcs then dropSolvers(hull, npcs) end
 end
 
+-- A new collision body for a ship, whatever changed it (parts built, an opening cut into a wall: sv_breach.lua).
+-- Something welded to the ship (its StarCore core, a Wire chip): the weld must be gone for real before the old
+-- body is. A removed weld only goes at the end of the tick; rebuilt at once, the body left the old weld pointing
+-- at a destroyed physics object - the game crashed in vphysics (access violation, the crash dumps say so). So
+-- then the body is rebuilt a tick later, and the welds are made again on the new one. (added: the parts just
+-- built, freePlayers)
+function SpaceGrid.RebuildBody(hull, added)
+	local welds = takeWelds(hull)
+	if #welds == 0 and not hull.SGRebuildQueued then
+		local ok = hull:SGRebuild()
+		if added then freePlayers(hull, added) end
+		return ok
+	end
+	hull.SGPendingWelds = hull.SGPendingWelds or {}
+	for _, w in ipairs(welds) do table.insert(hull.SGPendingWelds, w) end
+	if added then
+		hull.SGPendingAdded = hull.SGPendingAdded or {}
+		table.Add(hull.SGPendingAdded, added)
+	end
+	if not hull.SGRebuildQueued then
+		hull.SGRebuildQueued = true
+		timer.Simple(0, function()
+			if not IsValid(hull) then return end
+			local pending, parts = hull.SGPendingWelds or {}, hull.SGPendingAdded
+			hull.SGRebuildQueued, hull.SGPendingWelds, hull.SGPendingAdded = nil, nil, nil
+			hull:SGRebuild()
+			giveWelds(hull, pending)
+			if parts then freePlayers(hull, parts) end
+		end)
+	end
+	return true
+end
+
 -- rebuild the collision body and tell the clients (call once after a batch of changes)
 -- (keepCore: the change is no building - the landing legs folding or unfolding, sv_gear.lua: the ship's StarCore core
--- stays even with nobody at the helm, the release chat's picture run: a pilot got up in fast flight, the parked ship
--- slowed down, the legs came out and took the core with its tractor beam, shields, weapons and crew)
+-- stays even with nobody at the helm: a pilot got up in fast flight, the parked ship slowed down, the legs came out
+-- and took the core with its tractor beam, shields, weapons and crew)
 function SpaceGrid.Commit(hull, keepCore)
 	if not IsValid(hull) then return false end
 	if hull.SG.count == 0 then hull:Remove() return false end
@@ -232,37 +300,13 @@ function SpaceGrid.Commit(hull, keepCore)
 			end
 		end
 	end
-	-- Something welded to the ship (its StarCore core, a Wire chip): the weld must be gone for real before the old
-	-- body is. A removed weld only goes at the end of the tick; rebuilt at once, the body left the old weld pointing
-	-- at a destroyed physics object - the game crashed in vphysics (access violation, the crash dumps say so). So
-	-- then the body is rebuilt a tick later, and the welds are made again on the new one.
 	if not keepCore and SpaceGrid.DropIdleCore then SpaceGrid.DropIdleCore(hull) end   -- (building: the automatic StarCore core goes, sv_flight.lua)
-	local ok = true
 	local added = {}   -- (the parts built in this change: who stands where they come is moved out, freePlayers)
 	for _, e in ipairs(hull.SG.log or {}) do if istable(e) and e.t then added[#added + 1] = e end end
 	-- (a ship's first build - pasted with the duplicator, loaded from a save - has no list of changes yet: all its parts are
-	-- new., hunt_pasteon: a ship pasted onto a citizen, a crate and a player left all three in its walls.)
+	-- new: a ship pasted onto a citizen, a crate and a player left all three in its walls.)
 	if not hull.SG.log then for _, p in pairs(hull.SG.parts) do added[#added + 1] = p end end
-	local welds = takeWelds(hull)
-	if #welds > 0 or hull.SGRebuildQueued then
-		hull.SGPendingWelds = hull.SGPendingWelds or {}
-		for _, w in ipairs(welds) do table.insert(hull.SGPendingWelds, w) end
-		if not hull.SGRebuildQueued then
-			hull.SGRebuildQueued = true
-			timer.Simple(0, function()
-				if not IsValid(hull) then return end
-				hull.SGRebuildQueued = nil
-				hull:SGRebuild()
-				local pending = hull.SGPendingWelds or {}
-				hull.SGPendingWelds = nil
-				giveWelds(hull, pending)
-				freePlayers(hull, added)
-			end)
-		end
-	else
-		ok = hull:SGRebuild()
-		freePlayers(hull, added)
-	end
+	local ok = SpaceGrid.RebuildBody(hull, added)
 	hull.SGBuildMs = (SysTime() - t0) * 1000
 	hull.SGDirty = false
 	hull:SetSGRev(hull:GetSGRev() + 1)
@@ -278,6 +322,7 @@ function SpaceGrid.Commit(hull, keepCore)
 	end
 	hull.SGSent = hull.SG
 	if SpaceGrid.SyncDoors then SpaceGrid.SyncDoors(hull) end   -- doorways get their doors (sv_doors.lua)
+	if SpaceGrid.PowerRecount then SpaceGrid.PowerRecount(hull) end   -- its energy parts (sv_power.lua)
 	if SpaceGrid.SyncDevices then SpaceGrid.SyncDevices(hull) end -- furnished pieces get their devices (sv_devices.lua)
 	if SpaceGrid.SyncCore then SpaceGrid.SyncCore(hull) end     -- a ship with a pilot seat flies with StarCore (sv_flight.lua)
 	hull.SGAirCache = nil                                       -- its rooms are other rooms now (sv_air.lua)
@@ -355,6 +400,7 @@ net.Receive("SpaceGrid.Req", function(_, ply)
 	if (ply.SGAsked[hull] or 0) > now then return end
 	ply.SGAsked[hull] = now + 0.2
 	SpaceGrid.SendHull(hull, ply)
+	if SpaceGrid.Breach and SpaceGrid.Breach.SendTo then SpaceGrid.Breach.SendTo(hull, ply) end   -- (and its holes)
 end)
 
 -- a hull above SpaceGrid.MaxPieces stays frozen: no unfreezing, no physgun (which unfreezes what it picks up)
@@ -392,10 +438,10 @@ local function carryOpen(st, parts, move, into)
 	end
 end
 
--- A person let go by the ship in flight keeps its speed there, as anything let go does (hunt_takeoffmid: carried along, they
--- have no speed of their own - the floor taken off, a citizen fell straight down and the rear hall flying on ran him down,
--- -287 health; on a server a player stood in a piece that flew off and was left in the air behind it). `to`: the
--- piece without a core he stands in - it carries him (StarCore's walk code, by the body it is told), no speed of his own
+-- A person let go by the ship in flight keeps its speed there, as anything let go does (carried along, they have no speed of
+-- their own - the floor taken off, a citizen fell straight down and the rear hall flying on ran him down, -287 health; on
+-- a server a player stood in a piece that flew off and was left in the air behind it). `to`: the piece without a
+-- core he stands in - it carries him (StarCore's walk code, by the body it is told), no speed of his own
 local function handOff(e, vel, core, to)
 	if not IsValid(e) then return end
 	if e:IsPlayer() then
@@ -515,7 +561,7 @@ local function splitOff(hull, pids)
 	-- the two halves lie in each other's keels for a moment: they do not touch until apart (sv_keel.lua)
 	SpaceGrid.KeelApart(hull, n)
 	-- (engine off: parked where it sits, it rides along in the piece as any ship parked in a hall - StarCore's undock starts it
-	-- hovering, and hovering still in the air it was run into by the piece's walls flying on and falling, hunt_cutdock)
+	-- hovering, and hovering still in the air it was run into by the piece's walls flying on and falling)
 	for _, dc in ipairs(letGo) do
 		if IsValid(dc) and dc.DockedTo then
 			StarCore.Undock(dc)
@@ -564,6 +610,30 @@ function SpaceGrid.RemovePart(hull, pid)
 	if not SpaceGrid.StateRemove(hull.SG, pid) then return nil end
 	local made = {}
 	if hull.SG.count == 0 then letFall(riders) hull:Remove() return made end
+	local islands = SpaceGrid.StateIslands(hull.SG)
+	for i = 2, #islands do
+		local n = splitOff(hull, islands[i])
+		if n then made[#made + 1] = n end
+	end
+	SpaceGrid.Commit(hull)
+	letFall(riders)
+	return made
+end
+
+-- take several parts off at once (the undo of a ready-made room): one change, one new body
+function SpaceGrid.RemoveParts(hull, ids)
+	local riders = {}
+	for _, pid in ipairs(ids) do
+		if hull.SG.parts[pid] and not (SpaceGrid.WillPark and SpaceGrid.WillPark(hull)) then
+			local ok, r = pcall(standingIn, hull, pid)
+			if ok then for _, e in ipairs(r) do if not table.HasValue(riders, e) then riders[#riders + 1] = e end end end
+		end
+	end
+	local any = false
+	for _, pid in ipairs(ids) do any = SpaceGrid.StateRemove(hull.SG, pid) or any end
+	if not any then return nil end
+	if hull.SG.count == 0 then letFall(riders) hull:Remove() return {} end
+	local made = {}
 	local islands = SpaceGrid.StateIslands(hull.SG)
 	for i = 2, #islands do
 		local n = splitOff(hull, islands[i])
@@ -626,6 +696,111 @@ function SpaceGrid.MergeHulls(a, pa, ia, b, pb, ib, twist)
 	return SpaceGrid.MergeAt(a, b, opos, oang)
 end
 
+-- Who and what is loose inside hull `a` goes along when a is joined to another ship (a joined hall came to rest 1 unit
+-- higher than it had stood, its floor in the crates that lay on it - the physics pushed them out through the walls at
+-- 600; and a hall joined from further away left its crew and its cargo behind in the air). Not what is tied
+-- to something outside, what a player holds, or `skip` (welded to a: that goes along by its own way).
+local function looseIn(a, skip)
+	local mn, mx = a.SGMins, a.SGMaxs
+	if not (mn and mx) then return {} end
+	local near, cand = {}, {}
+	local function inside(e) return SpaceGrid.StatePartAt(a.SG, a:WorldToLocal(e:WorldSpaceCenter())) ~= nil end
+	-- (a prop frozen in a room is its furniture; one that reaches out - the plate the ship stands on - is not)
+	local function wholly(e)
+		local lo, hi = e:OBBMins(), e:OBBMaxs()
+		for n = 0, 7 do
+			local c = e:LocalToWorld(Vector(bit.band(n, 1) > 0 and hi.x or lo.x, bit.band(n, 2) > 0 and hi.y or lo.y, bit.band(n, 4) > 0 and hi.z or lo.z))
+			if not SpaceGrid.StatePartAt(a.SG, a:WorldToLocal(c), 12) then return false end
+		end
+		return true
+	end
+	for _, e in ipairs(ents.FindInSphere(a:LocalToWorld((mn + mx) / 2), (mx - mn):Length() / 2 + 32)) do
+		if e ~= a and e ~= a.SGKeel and not skip[e] and not IsValid(e:GetParent()) and not e.SpaceGridKeel then near[#near + 1] = e end
+	end
+	for _, e in ipairs(near) do
+		if e:IsPlayer() then
+			if e:Alive() and not e:InVehicle() and e:GetMoveType() ~= MOVETYPE_NOCLIP and e:GetObserverMode() == OBS_MODE_NONE and inside(e) then cand[e] = "person" end
+		elseif e:IsNPC() or e.IsNextBot and e:IsNextBot() then
+			if e:Health() > 0 and inside(e) then cand[e] = "person" end
+		elseif e.SpaceGridHull then
+			-- (a ship parked in the hall: all of it; one with its engine on flies by itself)
+			local core, k = e.SGCore, e.SGKeel
+			if IsValid(k) and not e.SGMergedInto and not (IsValid(core) and (core.Helm and core.Helm.on or core.DockedTo)) and inside(e) then
+				cand[e], cand[k] = "thing", "thing"
+				for _, o in pairs(constraint.GetAllConstrainedEntities(k) or {}) do
+					if IsValid(o) and not o:IsWorld() and not IsValid(o:GetParent()) then cand[o] = "thing" end
+				end
+			end
+		elseif e:GetMoveType() == MOVETYPE_VPHYSICS and not e.SGHeldBy and not e:IsPlayerHolding() then
+			local p = e:GetPhysicsObject()
+			local still = SpaceGrid.Resting and SpaceGrid.Resting[e] or e.SGCarAt and e.SGCarAt.held or a.SGRiders and a.SGRiders[e] and a.SGRiders[e].stow
+			if IsValid(p) and inside(e) and (p:IsMotionEnabled() or still or not e:CreatedByMap() and wholly(e)) then cand[e] = "thing" end
+		end
+	end
+	-- (tied to something that stays: it stays too)
+	for e, kind in pairs(cand) do
+		if kind == "thing" and not e.SpaceGridHull and not e.SpaceGridKeel then
+			for _, c in ipairs(constraint.GetTable(e) or {}) do
+				for _, o in ipairs({ c.Ent1, c.Ent2 }) do
+					if c.Type ~= "NoCollide" and isentity(o) and o ~= e and (o:IsWorld() or IsValid(o) and not cand[o]) then cand[e] = nil end
+				end
+			end
+		end
+	end
+	return cand
+end
+-- ... from a's place (ap, aa) to where a is joined (wp, wa), a hair above the floor, moving as the ship it joins
+local function moveAlong(e, kind, a, b, ap, aa, wp, wa, vel)
+	local up = wa:Up() * 0.5
+	local function to(pos, ang)
+		local lp, la = WorldToLocal(pos, ang, ap, aa)
+		local np, na = LocalToWorld(lp, la, wp, wa)
+		return np + up, na
+	end
+	-- (the carry's memory of its last spot, and StarCore's walk code's: they belong to the ship that is gone)
+	e.SGCarryAt, e.SGCarryGood, e.SGFlyGood = nil, nil, nil
+	if kind == "person" then
+		local turn = math.AngleDifference(wa.y, aa.y)
+		e:SetPos((to(e:GetPos(), angle_zero)))
+		if e:IsPlayer() then
+			e.StarCoreWalkLast, e.StarCoreWalkCheck, e.StarCoreEnd = nil, 0, nil
+			if math.abs(turn) > 0.5 then e:SetEyeAngles(e:EyeAngles() + Angle(0, turn, 0)) end
+		elseif math.abs(turn) > 0.5 then
+			e:SetAngles(Angle(0, e:GetAngles().y + turn, 0))
+		end
+		return
+	end
+	if SpaceGrid.Resting and SpaceGrid.Resting[e] and SpaceGrid.Unrest then SpaceGrid.Unrest(e) end
+	if a.SGRiders and a.SGRiders[e] and SpaceGrid.RiderLetGo then a.SGRiders[e] = nil SpaceGrid.RiderLetGo(e, a) end
+	if e:IsVehicle() and e:GetClass() ~= "prop_vehicle_prisoner_pod" and SpaceGrid.CarMoveTo then
+		local np, na = to(e:GetPos(), e:GetAngles())
+		SpaceGrid.CarMoveTo(e, np, b, na)
+		return
+	end
+	-- (every body's place is read before the first one moves: a ragdoll's limbs)
+	local bodies = {}
+	for i = 0, e:GetPhysicsObjectCount() - 1 do
+		local p = e:GetPhysicsObjectNum(i)
+		if IsValid(p) then local np, na = to(p:GetPos(), p:GetAngles()) bodies[#bodies + 1] = { p, np, na } end
+	end
+	if not e:IsRagdoll() then
+		local np, na = to(e:GetPos(), e:GetAngles())
+		e:SetPos(np)
+		e:SetAngles(na)
+	end
+	for _, q in ipairs(bodies) do
+		local p = q[1]
+		p:SetAngles(q[3])   -- (the place last: SetAngles puts a body back to where it was before SetPos in the same step)
+		p:SetPos(q[2], true)
+		if p:IsMotionEnabled() then
+			p:SetVelocity(vel or vector_origin)
+			p:SetAngleVelocity(vector_origin)
+			p:Wake()
+		end
+	end
+	e.SGCarAt = nil
+end
+
 -- Join hull `a` into hull `b` with a's own frame at opos, oang in b's space (MergeHulls; undoing a cut). Returns true
 -- and the ids of a's parts in b, or false + why.
 function SpaceGrid.MergeAt(a, b, opos, oang)
@@ -639,11 +814,15 @@ function SpaceGrid.MergeAt(a, b, opos, oang)
 		moved[#moved + 1] = { p.t, lp, la, p.paint }
 		list[#list + 1] = p
 	end
-	local pids = {}
-	for _, m in ipairs(moved) do
+	local pids, newId = {}, {}
+	for i, m in ipairs(moved) do
 		local np = SpaceGrid.StateAdd(b.SG, m[1], m[2], m[3], nil, m[4])
-		if np then pids[#pids + 1] = np.id end
+		if np then
+			pids[#pids + 1] = np.id
+			newId[list[i].id] = np.id
+		end
 	end
+	local torn = { SGBreaches = a.SGBreaches, SGPatches = a.SGPatches }
 	b.SG.open = b.SG.open or {}
 	carryOpen(a.SG, list, function(v) return (LocalToWorld(v, angle_zero, opos, oang)) end, b.SG.open)
 	-- What is welded to a (crates, a lamp on them, a StarCore core, a Wire chip) goes along with a's parts
@@ -658,9 +837,21 @@ function SpaceGrid.MergeAt(a, b, opos, oang)
 	-- (held still until they are welded on again: loose for the tick the new body takes, a wooden crate fell into the
 	-- new floor and broke - seen)
 	local thaw = {}
+	local ap, aa = a:GetPos(), a:GetAngles()
+	local wp, wa = LocalToWorld(opos, oang, b:GetPos(), b:GetAngles())
+	do
+		local skip = { [b] = true }
+		if IsValid(b.SGKeel) then skip[b.SGKeel] = true end
+		for e in pairs(group) do skip[e] = true end
+		local body = SpaceGrid.Body(b)
+		local vel = IsValid(body) and body:IsMotionEnabled() and body:GetVelocity() or nil
+		-- (a's body is there until the end of the tick)
+		local old = a:GetPhysicsObject()
+		local loose = looseIn(a, skip)
+		if IsValid(old) and next(loose) then old:EnableCollisions(false) end
+		for e, kind in pairs(loose) do moveAlong(e, kind, a, b, ap, aa, wp, wa, vel) end
+	end
 	if toShip then
-		local ap, aa = a:GetPos(), a:GetAngles()
-		local wp, wa = LocalToWorld(opos, oang, b:GetPos(), b:GetAngles())
 		for e in pairs(group) do
 			if IsValid(e) and e ~= a and not e:IsPlayer() then
 				local lp, la = WorldToLocal(e:GetPos(), e:GetAngles(), ap, aa)
@@ -679,6 +870,8 @@ function SpaceGrid.MergeAt(a, b, opos, oang)
 	a.SGMergedInto = b   -- (sv_keel.lua: its welded things are not let go, they go over to b)
 	a:Remove()
 	SpaceGrid.Commit(b)
+	-- (its holes and patch plates come along: joining does not repair a ship, nor does undoing a cut)
+	if SpaceGrid.Breach and SpaceGrid.Breach.Carry then SpaceGrid.Breach.Carry(torn, b, newId, opos, oang, true) end
 	if b.SGRebuildQueued then
 		b.SGPendingWelds = b.SGPendingWelds or {}
 		for _, w in ipairs(welds) do table.insert(b.SGPendingWelds, w) end
@@ -737,6 +930,31 @@ function SpaceGrid.SetEndOpen(hull, key, open)
 	SpaceGrid.Commit(hull, true)   -- (no building: a parked ship keeps its StarCore core)
 end
 
+-- the setting "open ends get a wall" switched while there are ships: their ends are made anew. (Without it a player's own game drew
+-- walls the server did not have - one walked through them - or one ran into walls that were not drawn.) An end a docking
+-- collar or a boarding tube holds stays open, and is shut when they let go.
+cvars.AddChangeCallback("spacegrid_closedends", function(_, old, new)
+	if tobool(old) == tobool(new) then return end
+	timer.Create("SpaceGrid.ClosedEnds", 0.1, 1, function()
+		if GetConVar("spacegrid_closedends"):GetBool() then
+			for _, h in ipairs(ents.FindByClass("spacegrid_hull")) do
+				for key, rec in pairs(h.SG and h.SGCollars or {}) do
+					if rec.was then rec.was = false h.SG.open = h.SG.open or {} h.SG.open[key] = true end
+				end
+			end
+			for _, t in ipairs(ents.FindByClass("spacegrid_boarding")) do
+				local b = t.SGA and not t.SGA.entry and t.SGA.bare
+				if b and IsValid(b.h) and b.h.SG then
+					b.h.SG.open = b.h.SG.open or {}
+					b.h.SG.open[b.key] = true
+					t.SGA.entry = b
+				end
+			end
+		end
+		for _, h in ipairs(ents.FindByClass("spacegrid_hull")) do if h.SG and h.SG.count > 0 then SpaceGrid.Commit(h, true) end end
+	end)
+end, "SpaceGrid.ClosedEnds")
+
 -- set a plug into a joint as its wall, or take it out (cap = nil); key: SpaceGrid.PortKey of the joint
 function SpaceGrid.SetJointSeal(hull, key, cap)
 	if not IsValid(hull) or not hull.SG then return end
@@ -754,18 +972,19 @@ function SpaceGrid.EndAtWorld(hull, wpos)
 	local lp = hull:WorldToLocal(wpos)
 	for key, e in pairs(hull.SG.ends or {}) do
 		local mn, mx = SpaceGrid.PartBounds(SpaceGrid.Parts[e.t], e.pos, e.ang)
-		if lp.x > mn.x - 2 and lp.x < mx.x + 2 and lp.y > mn.y - 2 and lp.y < mx.y + 2 and lp.z > mn.z - 2 and lp.z < mx.z + 2 then return key end
+		if not e.plate and lp.x > mn.x - 2 and lp.x < mx.x + 2 and lp.y > mn.y - 2 and lp.y < mx.y + 2 and lp.z > mn.z - 2 and lp.z < mx.z + 2 then return key end
 	end
 end
 
--- the end opened by hand that a line from a spot (world) along a direction passes through within reach, or nil: its
--- key and how far along the line. Only the opened ends are asked (the author's play test: the nearest free
--- opening on the line was asked alone - from outside a hangar that was the far end behind it, still shut, and R
--- took the whole hangar away). A hand's width round the opening counts too: aimed at its rim, R means the end.
+--
+--
+--
+--
+--
 local RIM = 12
-function SpaceGrid.OpenEndOnRay(hull, wstart, wdir, reach)
+function SpaceGrid.OpenEndOnRay(hull, wstart, wdir, reach, bare)
 	local open = hull.SG and hull.SG.open
-	if not open or not next(open) then return end
+	if not hull.SG or not bare and not (open and next(open)) then return end
 	local ls = hull:WorldToLocal(wstart)
 	local ld = hull:WorldToLocal(wstart + wdir) - ls
 	reach = reach or 250
@@ -773,7 +992,7 @@ function SpaceGrid.OpenEndOnRay(hull, wstart, wdir, reach)
 	for _, p in pairs(hull.SG.parts) do
 		for i, f in ipairs(p.ports) do
 			local key = not p.links[i] and SpaceGrid.PortKey(f.pos)
-			local pt = key and open[key] and SpaceGrid.PortTypes[f.type]
+			local pt = key and (open and open[key] or bare and SpaceGrid.PortBare(hull.SG, p, i)) and SpaceGrid.PortTypes[f.type]
 			local dn = pt and ld:Dot(f.dir) or 0
 			if math.abs(dn) > 0.05 then
 				local t = (f.pos - ls):Dot(f.dir) / dn

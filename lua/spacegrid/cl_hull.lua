@@ -85,17 +85,32 @@ local function syncModel(hull, pid)
 	local models = hull.SGModels
 	local p = hull.SG.parts[pid]
 	local m = models[pid]
+	hull.SGWallSig = hull.SGWallSig or {}
+	local function drop()
+		if IsValid(m) then
+			m.SGMulti, m.SGRender = nil, nil
+			m:SetNoDraw(true)
+			m:Remove()
+		end
+		m = nil
+	end
 	if not p then
-		if IsValid(m) then m:Remove() end
+		drop()
 		models[pid] = nil
+		hull.SGWallSig[pid] = nil
 		return
 	end
 	local def = SpaceGrid.Parts[p.t]
-	if IsValid(m) and m.SGType ~= p.t then m:Remove(); m = nil end
+	-- (a part with doorways cut into its walls, sh_core.lua: drawn by a helper with the cut meshes, cl_mesh.lua)
+	local doors = SpaceGrid.PartWallDoors(hull.SG, p)
+	local want = doors and (p.t .. "#" .. doors.sig) or p.t
+	hull.SGWallSig[pid] = doors and doors.sig or nil
+	if IsValid(m) and m.SGType ~= want then drop() end
 	if not IsValid(m) then
-		m = ClientsideModel(def.model, def.translucent and RENDERGROUP_BOTH or RENDERGROUP_OPAQUE)
+		m = doors and SpaceGrid.PartMeshHelper and SpaceGrid.PartMeshHelper(hull, p, def)
+		if not IsValid(m) then m = ClientsideModel(def.model, def.translucent and RENDERGROUP_BOTH or RENDERGROUP_OPAQUE) end
 		if not IsValid(m) then return end
-		m.SGType = p.t
+		m.SGType = want
 		m:SetParent(hull)
 		models[pid] = m
 	end
@@ -210,6 +225,24 @@ net.Receive("SpaceGrid.Delta", function()
 	hull.SGRevHave = rev
 	hull:SGRebuild()
 	hull.SGBuildMs = (SysTime() - t0) * 1000
+	-- and the parts whose walls got or lost a doorway (sh_core.lua): drawn anew
+	local check = {}
+	for pid in pairs(hull.SGWallSig or {}) do check[pid] = true end
+	for pid in pairs(touched) do
+		local p = st.parts[pid]
+		for _, l in pairs(p and p.links or {}) do
+			if l.wall then check[l[1]] = true end
+		end
+	end
+	for pid in pairs(SpaceGrid.StateHatches(st).of) do check[pid] = true end   -- (a hatch over stairs in its ceiling or floor)
+	for pid in pairs(st.steps or {}) do check[pid] = true end   -- (stairs and landings: a neighbour, a floor below came or went, sh_steps.lua)
+	for pid in pairs(check) do
+		if not touched[pid] then
+			local p = st.parts[pid]
+			local d = p and SpaceGrid.PartWallDoors(st, p)
+			if (d and d.sig or nil) ~= (hull.SGWallSig and hull.SGWallSig[pid]) then touched[pid] = true end
+		end
+	end
 	for pid in pairs(touched) do syncPart(hull, pid) end
 	syncEnds(hull)
 	hull.SGSyncMs = (SysTime() - t0) * 1000

@@ -128,15 +128,36 @@ hook.Add("CalcView", "SpaceGrid.SeatView", function(ply, origin, angles, fov)
 	view.origin = tr.Hit and (tr.HitPos + tr.HitNormal * 12) or want
 	-- (out of a gate: the camera behind the ship stays before the gate too - it looked at the ship through the back of the
 	-- horizon., film of ptinside2)
+	local ang = a   -- (the way the camera looks; a stays the way to the ship)
 	for _, eh in ipairs(ents.FindByClass("event_horizon")) do
 		local n, at = eh:GetForward(), eh:GetPos()
-		local a, b = (mid - at):Dot(n), (view.origin - at):Dot(n)
-		if a > 30 and b < 20 then
-			local hit = mid + (view.origin - mid) * ((a - 20) / (a - b))
-			if hit:DistToSqr(at) < (eh:BoundingRadius() * 1.2) ^ 2 then view.origin = hit end
+		local da, db = (mid - at):Dot(n), (view.origin - at):Dot(n)
+		if da > 30 and db < 20 then
+			local hit = mid + (view.origin - mid) * ((da - 20) / (da - db))
+			if hit:DistToSqr(at) < (eh:BoundingRadius() * 1.2) ^ 2 then
+				view.origin = hit
+				-- (just out of it there is no room yet between the ship's stern and the gate: the camera stood in the stern and saw
+				-- nothing but its plates. There it is above the ship, looks down on it and glides back as the ship goes on)
+				if mn then
+					local f, u = a:Forward(), a:Up()
+					local s, hf, hl, hu = (mx - mn) / 2, hull:GetForward(), hull:GetRight(), hull:GetUp()
+					local back = s.x * math.abs(hf:Dot(f)) + s.y * math.abs(hl:Dot(f)) + s.z * math.abs(hu:Dot(f))
+					local top = s.x * math.abs(hf:Dot(u)) + s.y * math.abs(hl:Dot(u)) + s.z * math.abs(hu:Dot(u))
+					local rel = hit - mid
+					local k = math.Clamp((back + 60 + size - -rel:Dot(f)) / size, 0, 1)
+					k = k * k * (3 - 2 * k)
+					local lift = top + size * 0.6 + 40 - rel:Dot(u)
+					if k > 0 and lift > 0 then
+						view.origin = hit + (u - n * u:Dot(n)) * (lift * k)
+						local down = (mid + f * back - view.origin):Angle()
+						down.r = ang.r
+						ang = LerpAngle(k * 0.8, ang, down)
+					end
+				end
+			end
 		end
 	end
-	view.angles = a
+	view.angles = ang
 	view.drawviewer = true
 	return view
 end)

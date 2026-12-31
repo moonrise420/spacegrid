@@ -1,5 +1,5 @@
--- SpaceGrid: hull breaches on the client (sv_breach.lua) - the look the author approved (concepts_: breach_outside /
--- breach_inside / patch_outside / patch_inside; models breach1..3, breach1..3_mask, breach_patch).
+--
+--
 --
 -- A hole is a model set on the wall (petals bent outwards, torn lining, cables) AND a real opening: one looks through it
 -- into space from the corridor and into the ship from outside. The wall itself is part of the ship's merged meshes
@@ -12,9 +12,14 @@
 --   The cut is a place in space, the stencil only says where on the screen to look for it: other walls of the ship before
 --   or behind the hole, the far side of the room, other ships, the view from outside or of a camera stay right.
 --   Two holes that lie behind each other on the screen (one in each wall of a corridor) get four draws with two planes;
---   a third one in the same line, a hole in a wall that is not a thin plate, one far away (STENCIL_DIST) or more than
+--   a third one in the same line, a hole in a wall of another thickness than those two, one far away (STENCIL_DIST) or more than
 --   eight at once show the model's dark "void" sheet instead (body group void 0) - never a wrong cut.
 -- Switch: spacegrid_breach_holes 0 (client) = the void sheet everywhere.
+-- Two thicknesses: the ship's side walls (8.6) and its end walls and bulkheads (16.6: b.deep, the models breach1..3_deep,
+-- breach_patch_deep - the same holes, DEEP further through).
+-- An open pod hatch (sv_breach.lua B.Hatch, breach5_mask) is cut the same way, but it has no model, no effects,
+-- no sounds, no patch bar: the dock draws the hatch itself (spacegrid_pod_dock.lua). It is cut also with
+-- spacegrid_breach_holes 0 (there is no sheet to show instead).
 --
 -- Patching: while E is held the plate grows over the hole from one side to the other, welding sparks on its seam; the
 -- plate stays as a mark until the part is rebuilt (the server sends the marks). Air: thin white streaks through the hole
@@ -31,16 +36,22 @@ local MODEL_DIST = 9000     -- a hole's model exists up to here
 local FX_DIST = 1500        -- streaks and sparks up to here
 local IN_X, OUT_X = 9.0, 1.2            -- the hole's openings: the lining's cut inside, the rim outside (breach space, contract.md)
 local IN_CUT, OUT_CUT = 14, 5           -- the wall is taken away from here to here: with what stands proud of it (a rib, a lamp's frame)
-local PLUG_Y = { 37, 41, 19 }           -- half sizes of each shape's plug
-local PLUG_Z = { 30, 21, 21 }
-local HOLE_Y = { 26, 28, 11 }           -- half sizes of the open middle of each shape (streaks start within)
-local HOLE_Z = { 20, 11, 13 }
+-- (shape 4: the square opening a boarding tube cuts, breach4 / breach4_mask - sv_breach.lua B.Cut; shape 5: a pod
+-- dock's open hatch, breach5_mask, round, radius 18.3 - B.Hatch)
+local PLUG_Y = { 37, 41, 19, 54, 19 }   -- half sizes of each shape's plug
+local PLUG_Z = { 30, 21, 21, 52, 19 }
+local HOLE_Y = { 26, 28, 11, 46, 18 }   -- half sizes of the open middle of each shape (streaks start within)
+local HOLE_Z = { 20, 11, 13, 44, 18 }
 local CABLES = {
 	{ Vector(-10.5, 0.9, 8.6), Vector(-10.5, 3.4, 14.6), Vector(-10.5, 13.1, 2.6), Vector(13.0, 19.1, -26.3), Vector(8.0, 10.1, -26.3) },
 	{ Vector(-10.5, 15.0, -0.3), Vector(-10.5, 17.5, 5.7), Vector(-10.5, 27.2, -6.3), Vector(13.0, -0.9, -18.0), Vector(8.0, -9.9, -18.0) },
 	{ Vector(-10.5, -5.8, 2.1), Vector(-10.5, -3.3, 8.1), Vector(-10.5, 6.4, -3.9), Vector(13.0, 7.6, -17.7), Vector(8.0, -1.4, -17.7) },
+	{ Vector(-4, -52, 30), Vector(-4, 52, -20), Vector(-4, 10, 50), Vector(-4, -30, -50), Vector(-4, 52, 40) },   -- (the cut's edge)
 }
+local CUT_PLATE = 1.25      -- a patch over a cut opening: the plate this much bigger
 local PLATE = "models/spacegrid/breach_patch.mdl"
+local PLATE_DEEP = "models/spacegrid/breach_patch_deep.mdl"
+local DEEP = 8              -- an end wall is this much thicker than a side wall
 local WIPE = 58             -- the plate grows from y = -WIPE to +WIPE (its half width is 46 outside)
 
 local list = {}   -- hull -> { holes, marks; per view: act (the holes cut open), slabs (their wall planes), pairs, bits, the eye }
@@ -50,11 +61,13 @@ local stats = { masks = 0, draws = 0, cut = 0 }
 -- cut inside at x = -9.0), drawn straight with a matrix: no entity, nothing to keep in step
 local maskMesh = {}
 local matFlat = Material("color")
-local function getMask(var)
-	local m = maskMesh[var]
+local hatchM, HATCH_OUT = Matrix(), Vector(1, 0.95, 0.95)   -- (from outside a hatch is cut just inside its frame's lip)
+local function getMask(var, deep)
+	local id = deep and var .. "_deep" or var
+	local m = maskMesh[id]
 	if m == nil then
 		m = false
-		local meshes = util.GetModelMeshes("models/spacegrid/breach" .. var .. "_mask.mdl")
+		local meshes = util.GetModelMeshes("models/spacegrid/breach" .. id .. "_mask.mdl")
 		local caps = { {}, {} }
 		for _, part in ipairs(meshes or {}) do
 			local t = part.triangles
@@ -76,16 +89,18 @@ local function getMask(var)
 				mesh.End()
 			end
 		end
-		maskMesh[var] = m
+		maskMesh[id] = m
 	end
 	return m
 end
 
 -- (the models are loaded before the first hole is torn: not a jolt in the middle of a fight)
-for i = 1, 3 do util.PrecacheModel("models/spacegrid/breach" .. i .. ".mdl") end
+for i = 1, 4 do util.PrecacheModel("models/spacegrid/breach" .. i .. ".mdl") end
+for i = 1, 3 do util.PrecacheModel("models/spacegrid/breach" .. i .. "_deep.mdl") end
 util.PrecacheModel(PLATE)
+util.PrecacheModel(PLATE_DEEP)
 hook.Add("InitPostEntity", "SpaceGrid.Breach", function()
-	timer.Simple(8, function() for i = 1, 3 do getMask(i) end end)
+	timer.Simple(8, function() for i = 1, 3 do getMask(i) getMask(i, true) end getMask(5) end)
 end)
 
 -- ---- a hole's or a plate's place on the wall
@@ -166,7 +181,8 @@ local function wipeDraw(self, rec, isPlate, flags)
 	if not isPlate and (p <= 0 or not IsValid(pl)) then self:DrawModel(flags) return end
 	if isPlate and p <= 0 then return end
 	local right = pl:GetRight()          -- (the model's +y is its left)
-	local at = right:Dot(pl:GetPos()) - (-WIPE + p * 2 * WIPE)
+	local w = WIPE * (rec.ps or 1)
+	local at = right:Dot(pl:GetPos()) - (-w + p * 2 * w)
 	local old = render.EnableClipping(true)
 	if isPlate then
 		render.PushCustomClipPlane(right, at)
@@ -181,9 +197,16 @@ end
 
 local function plateFor(hull, rec)
 	if IsValid(rec.plate) then return rec.plate end
-	local m = makeModel(hull, PLATE, rec.lpos, rec.pang)
+	local m = makeModel(hull, rec.deep and PLATE_DEEP or PLATE, rec.lpos, rec.pang)
 	rec.plate = m
-	if m then m.RenderOverride = function(self, flags) wipeDraw(self, rec, true, flags) end end
+	if m then
+		m.RenderOverride = function(self, flags) wipeDraw(self, rec, true, flags) end
+		if rec.ps then
+			local M = Matrix()
+			M:SetScale(Vector(1, rec.ps, rec.ps))
+			m:EnableMatrix("RenderMultiply", M)
+		end
+	end
 	return m
 end
 
@@ -201,6 +224,12 @@ end
 -- a single model (a part that is not baked, an end wall): cut only while its ship has holes
 local function hookLoose(m, hull, lpos, lang, on)
 	if not IsValid(m) then return end
+	-- (a part with doorways in its walls is drawn by a mesh helper, cl_mesh.lua: it cuts itself, as a merged block does)
+	if m.SGMulti then
+		m.SGBHull = hull
+		ball(m, lpos, lang)
+		return
+	end
 	if on then
 		if m.RenderOverride == nil then
 			m.SGBHull = hull
@@ -256,12 +285,36 @@ net.Receive("SpaceGrid.Breach", function()
 	local hull = net.ReadEntity()
 	local holes, marks = {}, {}
 	for i = 1, net.ReadUInt(4) do
-		holes[i] = { lpos = net.ReadVector(), n = snap(net.ReadNormal()), patch = net.ReadFloat(), seed = net.ReadUInt(8), thin = net.ReadBool() }
+		local b = { lpos = net.ReadVector(), n = snap(net.ReadNormal()), patch = net.ReadFloat(), seed = net.ReadUInt(8), thin = net.ReadBool() }
+		b.cut, b.sealed = net.ReadBool(), net.ReadBool()
+		if b.cut then b.mn, b.mx = net.ReadVector(), net.ReadVector() end
+		b.hatch, b.deep = net.ReadBool(), net.ReadBool()
+		holes[i] = b
 	end
 	for i = 1, net.ReadUInt(4) do
-		marks[i] = { lpos = net.ReadVector(), n = snap(net.ReadNormal()), seed = net.ReadUInt(8) }
+		marks[i] = { lpos = net.ReadVector(), n = snap(net.ReadNormal()), seed = net.ReadUInt(8), cut = net.ReadBool(), deep = net.ReadBool() }
+		if marks[i].cut then marks[i].ps = CUT_PLATE end
 	end
 	if not IsValid(hull) then return end
+	hull.SGHoleList = holes   -- (the ship's screens show the open ones, cl_status.lua)
+	-- the openings cut into the walls are left out of the ship's collision here as on the server (sh_core.lua)
+	do
+		local R = S.CollisionRaster or 8
+		local cuts, sig = {}, ""
+		for _, b in ipairs(holes) do
+			if b.cut then
+				local q = { math.floor(b.mn.x * R + 0.5), math.floor(b.mn.y * R + 0.5), math.floor(b.mn.z * R + 0.5),
+					math.floor(b.mx.x * R + 0.5), math.floor(b.mx.y * R + 0.5), math.floor(b.mx.z * R + 0.5) }
+				cuts[#cuts + 1] = q
+				sig = sig .. table.concat(q, ",") .. ";"
+			end
+		end
+		if (hull.SGCutSig or "") ~= sig and hull.SG then
+			hull.SGCutSig = sig
+			hull.SG.cuts = #cuts > 0 and cuts or nil
+			if hull.SGRebuild and hull.SG.count and hull.SG.count > 0 then hull:SGRebuild() end
+		end
+	end
 	local now = RealTime()
 	local L = list[hull]
 	if not L then
@@ -275,22 +328,28 @@ net.Receive("SpaceGrid.Breach", function()
 		for _, o in ipairs(L.holes) do if not o.taken and same(o.lpos, b.lpos) then old = o break end end
 		if old then
 			old.taken = true
-			if b.patch > old.patch + 0.0001 then old.recv = now end
+			if b.patch > old.patch + 0.0001 then old.recv = CurTime() end
 			old.patch = b.patch
+			old.sealed = b.sealed
+			if old.cut and not b.sealed and old.wasSealed then old.t0, old.burst = now, true end   -- (the tube let go: the air goes)
+			old.wasSealed = b.sealed
 			holes[i] = old
 		else
-			b.var = b.seed % 3 + 1
-			b.ang = wallAngle(b.n, b.seed, false)
+			b.var = b.hatch and 5 or (b.cut and 4 or b.seed % 3 + 1)
+			b.ang = wallAngle(b.n, b.seed, b.cut)
 			b.pang = wallAngle(b.n, b.seed, true)
+			b.ps = b.cut and CUT_PLATE or nil
+			b.wasSealed = b.sealed
 			local f, r, u = b.ang:Forward(), b.ang:Right(), b.ang:Up()
 			b.fx, b.fy, b.fz, b.lx, b.ly, b.lz, b.ux, b.uy, b.uz = f.x, f.y, f.z, -r.x, -r.y, -r.z, u.x, u.y, u.z
 			b.px, b.py, b.pz = b.lpos.x, b.lpos.y, b.lpos.z
 			b.nx, b.ny, b.nz = b.n.x, b.n.y, b.n.z
 			b.M = Matrix()
 			b.disp, b.t0, b.hull = 0, now, hull
-			b.recv = b.patch > 0 and now or 0
-			-- (a hole torn while watching - not one that was there when the ship came into sight: a burst of sparks and vapour)
-			b.burst = b.patch <= 0 and (L.seen or CurTime() - hull:GetCreationTime() > 8)
+			b.recv = b.patch > 0 and CurTime() or 0   -- (the game's clock, as the server's patching: a slowed game slowed the
+			-- welding on the server but not the plate here - it hurried to each quarter and waited, in steps) (a hole torn while
+			-- watching - not one that was there when the ship came into sight: a burst of sparks and vapour)
+			b.burst = b.patch <= 0 and not b.hatch and (L.seen or CurTime() - hull:GetCreationTime() > 8)
 			b.nextSpark = now + math.Rand(0.2, 1.2)
 		end
 	end
@@ -454,13 +513,14 @@ local function slow(now)
 			local look = now >= (L.nextLook or 0)
 			if look then L.nextLook = now + 0.25 end
 			for _, b in ipairs(L.holes) do
+				if b.hatch then continue end   -- (an open pod hatch: no model, no sounds, no effects)
 				local wx, wy, wz = toWorld(b, 0, 0, 0)
 				local dx, dy, dz = wx - eye.x, wy - eye.y, wz - eye.z
 				local d2 = dx * dx + dy * dy + dz * dz
 				if look then
 					if d2 < MODEL_DIST * MODEL_DIST and not dormant then
 						if not IsValid(b.mdl) then
-							local m = makeModel(hull, "models/spacegrid/breach" .. b.var .. ".mdl", b.lpos, b.ang)
+							local m = makeModel(hull, "models/spacegrid/breach" .. b.var .. (b.deep and "_deep" or "") .. ".mdl", b.lpos, b.ang)
 							b.mdl = m
 							if m then
 								b.bgi = m:FindBodygroupByName("void")
@@ -485,12 +545,12 @@ local function slow(now)
 				if look then
 					local snd = S.Sounds and S.Sounds.breach
 					local near = snd and not dormant and d2 < (IsValid(b.sndEnt) and (SND_DIST * 1.15) ^ 2 or SND_DIST * SND_DIST)
-					holeLoop(b, hull, "sndAir", snd and snd.air_loop, near and b.disp < 0.92, 70, 0.55)
-					holeLoop(b, hull, "sndWeld", snd and snd.weld_loop, near and b.patch > 0 and now - b.recv < 1.1 and b.disp < 1, 65, 0.5)
+					holeLoop(b, hull, "sndAir", snd and snd.air_loop, near and b.disp < 0.92 and not b.sealed, 70, 0.55)
+					holeLoop(b, hull, "sndWeld", snd and snd.weld_loop, near and b.patch > 0 and CurTime() - b.recv < 1.1 and b.disp < 1, 65, 0.5)
 					if not b.sndAir and not b.sndWeld and IsValid(b.sndEnt) then quiet(b) end
 				end
 				if d2 < FX_DIST * FX_DIST and not dormant and emitter and not S.BreachFxOff then   -- (BreachFxOff: tests that compare frames)
-					local welding = b.patch > 0 and now - b.recv < 1.1 and b.disp < 1
+					local welding = b.patch > 0 and CurTime() - b.recv < 1.1 and b.disp < 1
 					local age = now - b.t0
 					if b.burst then
 						b.burst = nil
@@ -499,7 +559,7 @@ local function slow(now)
 						glint(b, 6, 0, 0, 70)
 					end
 					-- the air goes through what is still open (less the further the plate has come)
-					local open = 1 - b.disp
+					local open = b.sealed and 0 or 1 - b.disp
 					if open > 0.08 then
 						local strong = age < 8
 						if rand(0, 1) < open then streak(b, L, strong) end
@@ -507,9 +567,10 @@ local function slow(now)
 						if rand(0, 1) < (strong and 0.5 or 0.2) * open then vapour(b, L, false) end
 					end
 					-- the torn cables spark now and then
-					if now >= b.nextSpark and not welding then
+					if now >= b.nextSpark and not welding and not b.sealed then
 						b.nextSpark = now + rand(0.5, 2.6)
 						local c = CABLES[b.var][math.random(5)]
+						if b.deep and c.x < -5 then c = c - Vector(DEEP, 0, 0) end
 						for _ = 1, math.random(3, 6) do spark(b, c.x, c.y, c.z, 0, 0, -0.6, rand(60, 150), L) end
 						glint(b, c.x, c.y, c.z, rand(9, 16))
 						local snd = S.Sounds and S.Sounds.breach
@@ -522,9 +583,10 @@ local function slow(now)
 					if welding then
 						local nx, ny, nz = toWorld(b, 1, 0, 0, true)
 						local side = dx * nx + dy * ny + dz * nz < 0   -- (the eye outside the wall?)
-						local y = -WIPE + b.disp * 2 * WIPE
-						if math.abs(y) < 47 then
-							local x, hz = side and 3.6 or -12, side and 41 or 37
+						local ps = b.ps or 1
+						local y = (-WIPE + b.disp * 2 * WIPE) * ps
+						if math.abs(y) < 47 * ps then
+							local x, hz = side and 3.6 or (b.deep and -12 - DEEP or -12), (side and 41 or 37) * ps
 							local z = math.random(2) == 1 and hz or -hz
 							if math.random(3) == 1 then z = rand(-hz, hz) end
 							for _ = 1, 3 do spark(b, x, y, z, side and 1 or -1, 0, 0, rand(90, 260), L) end
@@ -562,16 +624,16 @@ hook.Add("Think", "SpaceGrid.Breach", function()
 	local now = RealTime()
 	-- how far each plate has come (every frame: it must grow smoothly). The server tells the progress at the start and at
 	-- every quarter; between two messages the plate goes on at the patching speed for as long as a quarter takes.
-	local ft = RealFrameTime()
+	local ft, gnow, gft = RealFrameTime(), CurTime(), FrameTime()
 	for _, L in pairs(list) do
 		for _, b in ipairs(L.holes) do
 			if b.patch > 0 and b.disp < 1 then
-				local want = math.min(b.patch + math.min(now - b.recv, 1.05) / 4, 1)
-				if want > b.disp then b.disp = math.min(want, b.disp + ft * 0.6) end
+				local want = math.min(b.patch + math.min(gnow - b.recv, 1.05) / 4, 1)
+				if want > b.disp then b.disp = math.min(want, b.disp + gft * 0.6) end
 			end
 		end
 		for _, m in ipairs(L.marks) do
-			if m.disp < 1 then m.disp = math.min(1, m.disp + ft * 1.2) end
+			if m.disp < 1 then m.disp = math.min(1, m.disp + gft * 1.2) end
 		end
 	end
 	if now < nextThink then return end
@@ -620,11 +682,26 @@ local function writeMasks()
 	render.SetMaterial(matFlat)
 	for i = 1, nAct do
 		local b = act[i]
-		local caps = maskMesh[b.var]
+		local caps = getMask(b.var, b.deep)
 		local bitv = b.slab.bit
 		cam.PushModelMatrix(b.M)
 		render.SetStencilCompareFunction(STENCIL_ALWAYS)
 		render.SetStencilTestMask(255)
+		if b.hatch then
+			-- (a hatch: all of the opening on the eye's side - the hatch's own tube, drawn later, is its sides. Only where one
+			-- looks through both, a rim of the wall's panels stood in the tube)
+			render.SetStencilWriteMask(bitv)
+			render.SetStencilReferenceValue(bitv)
+			if b.eyeOut then
+				cam.PopModelMatrix()
+				hatchM:Set(b.M)
+				hatchM:Scale(HATCH_OUT)
+				cam.PushModelMatrix(hatchM)
+			end
+			drawBoth(caps[b.eyeOut and 1 or 2])
+			cam.PopModelMatrix()
+			continue
+		end
 		render.SetStencilWriteMask(TBIT)
 		render.SetStencilReferenceValue(TBIT)
 		drawBoth(caps[1])
@@ -655,18 +732,21 @@ end
 
 -- how big a hole is on the screen: the angle round the direction to its middle that holds all eight corners of its
 -- plug (hull space; ex.. the eye). Sets b.hx.. (the direction), b.a, b.near (the eye is in or at the plug: everywhere).
-local SX = { OUT_X, -IN_X }
+local SX = { OUT_X, -IN_X }   -- (the second one per hole: an end wall is thicker)
 local function outline(b, ex, ey, ez)
 	local rx, ry, rz = ex - b.px, ey - b.py, ez - b.pz
 	local qx = rx * b.fx + ry * b.fy + rz * b.fz
+	b.eyeOut = qx > (OUT_X - IN_X) / 2
 	local qy = rx * b.lx + ry * b.ly + rz * b.lz
 	local qz = rx * b.ux + ry * b.uy + rz * b.uz
 	local hy, hz = PLUG_Y[b.var], PLUG_Z[b.var]
-	if qx > -IN_X - 6 and qx < OUT_X + 6 and qy > -hy - 6 and qy < hy + 6 and qz > -hz - 6 and qz < hz + 6 then
+	local inX = b.deep and IN_X + DEEP or IN_X
+	SX[2] = -inX
+	if qx > -inX - 6 and qx < OUT_X + 6 and qy > -hy - 6 and qy < hy + 6 and qz > -hz - 6 and qz < hz + 6 then
 		b.near, b.a, b.hx, b.hy, b.hz = true, PI, 1, 0, 0
 		return
 	end
-	local mid = (OUT_X - IN_X) / 2
+	local mid = (OUT_X - inX) / 2
 	local cx, cy, cz = b.fx * mid - rx, b.fy * mid - ry, b.fz * mid - rz
 	local d = mathsqrt(cx * cx + cy * cy + cz * cz)
 	cx, cy, cz = cx / d, cy / d, cz / d
@@ -720,7 +800,7 @@ local function pre(_, _, sky)
 				b.slab = nil
 				local hx, hy, hz = b.px - L.ex, b.py - L.ey, b.pz - L.ez
 				local d = hx * hx + hy * hy + hz * hz
-				if on and b.thin and d < STENCIL_DIST * STENCIL_DIST and IsValid(b.mdl) and getMask(b.var) then
+				if (on or b.hatch) and b.thin and d < STENCIL_DIST * STENCIL_DIST and (b.hatch or IsValid(b.mdl)) and getMask(b.var, b.deep) then
 					b.d = d
 					-- into the row, nearest first
 					local k = nCand + 1
@@ -744,7 +824,7 @@ local function pre(_, _, sky)
 		local slab
 		for k = 1, L.nSlab do
 			local s = L.slabs[k]
-			if s.nx * b.nx + s.ny * b.ny + s.nz * b.nz > 0.9999 and math.abs(s.pd - (b.px * b.nx + b.py * b.ny + b.pz * b.nz)) < 0.1 then slab = s break end
+			if s.deep == b.deep and s.nx * b.nx + s.ny * b.ny + s.nz * b.nz > 0.9999 and math.abs(s.pd - (b.px * b.nx + b.py * b.ny + b.pz * b.nz)) < 0.1 then slab = s break end
 		end
 		local ok, mate = slab ~= nil or nBits < 7, nil
 		if ok then
@@ -777,7 +857,9 @@ local function pre(_, _, sky)
 				local at = slab.pd + wx * H[1] + wy * H[2] + wz * H[3]
 				slab.wn:SetUnpacked(wx, wy, wz)
 				slab.wni:SetUnpacked(-wx, -wy, -wz)
-				slab.dOut, slab.dIn = at + OUT_CUT, -at + IN_CUT
+				slab.deep = b.deep
+				slab.cut = b.deep and IN_CUT + DEEP or IN_CUT
+				slab.dOut, slab.dIn = at + OUT_CUT, -at + slab.cut
 				L.bits = L.bits + slab.bit
 			end
 			if mate then
@@ -865,7 +947,7 @@ function S.BreachDraw(ent, hull, flags)
 			s.at = at
 			if old == nil then old = render.EnableClipping(true) end
 			render.SetStencilReferenceValue(s.bit)
-			if at < r - IN_CUT then
+			if at < r - s.cut then
 				render.PushCustomClipPlane(s.wni, s.dIn)
 				ent:DrawModel(flags)
 				render.PopCustomClipPlane()
@@ -887,7 +969,7 @@ function S.BreachDraw(ent, hull, flags)
 			render.SetStencilReferenceValue(s.bit + o.bit)
 			for k = 1, 4 do
 				local sIn, oIn = k <= 2, k % 2 == 1
-				if (sIn and s.at < r - IN_CUT or not sIn and s.at > OUT_CUT - r) and (oIn and o.at < r - IN_CUT or not oIn and o.at > OUT_CUT - r) then
+				if (sIn and s.at < r - s.cut or not sIn and s.at > OUT_CUT - r) and (oIn and o.at < r - o.cut or not oIn and o.at > OUT_CUT - r) then
 					render.PushCustomClipPlane(sIn and s.wni or s.wn, sIn and s.dIn or s.dOut)
 					render.PushCustomClipPlane(oIn and o.wni or o.wn, oIn and o.dIn or o.dOut)
 					ent:DrawModel(flags)
@@ -957,10 +1039,12 @@ hook.Add("HUDPaint", "SpaceGrid.Breach", function()
 	for hull, L in pairs(list) do
 		if IsValid(hull) and #L.holes > 0 and hull:GetPos():DistToSqr(eye) < 9e6 + hull:BoundingRadius() ^ 2 then
 			for _, b in ipairs(L.holes) do
+				if b.hatch then continue end
 				local to = hull:LocalToWorld(b.lpos)
 				to:Sub(eye)
 				local len = to:Length()
-				if len < 110 and to:Dot(aim) > 0.9 * len then
+				-- (not a tube's opening while the tube still holds it: nothing to patch there)
+				if len < 110 and to:Dot(aim) > 0.9 * len and not b.sealed then
 					local w, h = 220, 10
 					local x, y = ScrW() / 2 - w / 2, ScrH() / 2 + 40
 					draw.SimpleTextOutlined(S.T and S.T("breach.patch") or "Hull breach - hold E to patch", "DermaDefaultBold", ScrW() / 2, y - 6, color_white, TEXT_ALIGN_CENTER, TEXT_ALIGN_BOTTOM, 1, color_black)

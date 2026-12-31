@@ -212,11 +212,23 @@ if SERVER then
 		if get and use then
 			gen.GetResource = function(self, res, default)
 				local v = get(self, res, default)
-				if res == "energy" and SM.HullPower(self) then return math.max(tonumber(v) or 0, OWN) end
+				if res == "energy" and SM.HullPower(self) then
+					local hull = self.SGShieldOf
+					-- (a ship with energy parts pays from its own store, sv_power.lua; otherwise the free power as before)
+					if IsValid(hull) and SpaceGrid.FreePower and not SpaceGrid.FreePower(hull) then
+						return (SpaceGrid.Energy(hull))
+					end
+					return math.max(tonumber(v) or 0, OWN)
+				end
 				return v
 			end
 			gen.ConsumeResource = function(self, res, amount)
 				if res == "energy" and SM.HullPower(self) then
+					local hull = self.SGShieldOf
+					if IsValid(hull) and SpaceGrid.FreePower and not SpaceGrid.FreePower(hull) then
+						SpaceGrid.UsePower(hull, tonumber(amount) or 0)
+						return
+					end
 					local have = tonumber(get(self, "energy")) or 0
 					if have > 0 then use(self, res, math.min(tonumber(amount) or 0, have)) end
 					return

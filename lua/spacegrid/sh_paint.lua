@@ -162,9 +162,12 @@ end
 function SpaceGrid.ColorInt(r, g, b) return bit.bor(bit.lshift(math.Clamp(math.floor(r), 0, 255), 16), bit.lshift(math.Clamp(math.floor(g), 0, 255), 8), math.Clamp(math.floor(b), 0, 255)) end
 function SpaceGrid.IntColor(c) return bit.band(bit.rshift(c, 16), 255), bit.band(bit.rshift(c, 8), 255), bit.band(c, 255) end
 
--- a door, field or other ship's device hit by the aim stands for its ship
+-- a door, field or other ship's device hit by the aim stands for its ship (only the kit's own: a prop or another
+-- addon's device parented to a ship is not a piece of it)
 local function hullOf(ent)
-	if IsValid(ent) and not ent.SpaceGridHull and IsValid(ent:GetParent()) and ent:GetParent().SpaceGridHull then return ent:GetParent() end
+	if not IsValid(ent) or ent.SpaceGridHull then return ent end
+	local par = ent:GetParent()
+	if IsValid(par) and par.SpaceGridHull and ent:GetClass():StartWith("spacegrid_") then return par end
 	return ent
 end
 SpaceGrid.PaintHullOf = hullOf
@@ -204,6 +207,10 @@ SpaceGrid.PaintCV = { mode = CV, color = COL, extra = CVX }
 -- switched to "Paint".) Off: each surface has its own page.
 --
 SpaceGrid.PaintSameCV = "spacegrid_paint_same"
+-- "New parts in my look" (spacegrid_paint_new): the player's saved look, for every part he builds that takes no paint from the
+-- ship it is joined to. Saved on his computer (data/spacegrid_paint_new.txt), told to the server when he joins and when he
+-- saves it anew.
+SpaceGrid.PaintNewCV = "spacegrid_paint_new"
 function SpaceGrid.PaintLink(set)
 	for _, s in ipairs({ "i", "c", "f" }) do
 		set[s .. "m"], set[s .. "c"], set[s .. "t"], set[s .. "s"] = set.om, set.oc, set.ot, set.os
@@ -231,6 +238,42 @@ end
 
 if SERVER then
 	util.AddNetworkString("SpaceGrid.Paint")
+	util.AddNetworkString("SpaceGrid.NewLook")
+	net.Receive("SpaceGrid.NewLook", function(_, ply)
+		local set = readSet()
+		if IsValid(ply) then ply.SGNewLook = SpaceGrid.PaintMix(nil, set) end
+	end)
+	-- the saved look for the parts a player just built (the build tool, before its Commit): only where a part has no paint
+	function SpaceGrid.PaintNew(ply, hull, list)
+		local look = IsValid(ply) and ply:GetInfoNum(SpaceGrid.PaintNewCV, 0) ~= 0 and ply.SGNewLook
+		if not look then return 0 end
+		local allowed = GetConVar("toolmode_allow_spacegrid_paint")
+		if allowed and not allowed:GetBool() then return 0 end
+		local bare = {}
+		for _, p in ipairs(list) do if not p.paint then bare[#bare + 1] = p end end
+		if #bare == 0 then return 0 end
+		-- (the server's rules for textures, as for the paint tool)
+		look = table.Copy(look)
+		for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+			if look[s .. "t"] and not SpaceGrid.PaintTexAllowed(look[s .. "t"]) then look[s .. "t"], look[s .. "s"] = nil, nil end
+		end
+		look = SpaceGrid.PaintNorm(look)
+		if not look then return 0 end
+		local texs, nt, more = {}, 0, false
+		for _, p in pairs(hull.SG.parts) do
+			for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+				local t = p.paint and p.paint[s .. "t"]
+				if t and not texs[t] then texs[t] = true nt = nt + 1 end
+			end
+		end
+		for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+			local t = look[s .. "t"]
+			if t and not texs[t] then texs[t] = true nt = nt + 1 more = true end
+		end
+		if more and nt > cvMax:GetInt() then SpaceGrid.Say(ply, "say.paint_too_many", cvMax:GetInt()) return 0 end
+		for _, p in ipairs(bare) do p.paint = look end
+		return #bare
+	end
 	local CHUNK = 3000
 
 	-- the new paint of some parts to every player (or one): the parts' numbers and the one paint they all have now
@@ -322,7 +365,7 @@ if SERVER then
 		if n == 0 then return 0 end
 		undo.Create("SpaceGrid paint")
 		undo.AddFunction(function()
-			if not IsValid(hull) or not hull.SG then return end
+			if not IsValid(hull) or not hull.SG then return false end
 			local back, bo = {}, {}
 			for id, old in pairs(before) do
 				if hull.SG.parts[id] then
@@ -333,6 +376,7 @@ if SERVER then
 				end
 			end
 			for _, k in ipairs(bo) do SpaceGrid.SetPaint(hull, back[k].pids, back[k].paint) end
+			return #bo > 0
 		end)
 		undo.SetPlayer(ply)
 		undo.SetCustomUndoText("Undone paint")
@@ -414,7 +458,7 @@ if SERVER then return end
 -- lifted by that much (lift), so a lit plate shows the colour picked.
 local BASE = {
 	o = { tex = "models/spacegrid/sg_hull_p", kit = "models/spacegrid/sg_hull", bump = "models/spacegrid/sg_hull_n", exp = "30", boost = "1.6", fres = "[0.4 0.7 1]", env = "[.03 .03 .03]", lift = 1.46 },
-	i = { tex = "models/spacegrid/sg_panel_p", kit = "models/spacegrid/sg_panel", bump = "models/spacegrid/sg_panel_n", exp = "26", boost = "1.4", fres = "[0.4 0.7 1]", env = "[.025 .025 .025]", lift = 1.65 },
+	i = { tex = "models/spacegrid/sg_panel_p", kit = "models/spacegrid/sg_panel", bump = "models/spacegrid/sg_panel_n", exp = "26", boost = "1.4", fres = "[0.4 0.7 1]", env = "[.025 .025 .025]", lift = 1.65, glow = 1.2 },   -- (glow: the wall's status light shines by itself)
 	d = { tex = "models/spacegrid/sg_deck_p", kit = "models/spacegrid/sg_deck", bump = "models/spacegrid/sg_deck_n", exp = "22", boost = "1.0", fres = "[0.3 0.6 1]", env = "[.02 .02 .02]", lift = 1.6 },
 }
 -- the kit's materials that take paint: the surface each belongs to and the look a colour is laid on
@@ -447,11 +491,13 @@ function SpaceGrid.PaintSurfaceOf(matName)
 end
 function SpaceGrid.PaintTwinOf(matName) return TWIN[normName(matName)] end
 
+-- the kit's own reflection (tools/sg_env.py), not the map's: that one changes from one frame to the next in flight
+local ENVMAP = "models/spacegrid/sg_env"
 local made = {}
 -- A colour on the kit's texture: $color2 takes the colour as the picker gives it (the shader turns it into linear light
--- itself - turned here too, the colours came out twice as saturated: a royal blue as pure blue, measured in the test
--- pictures). The grey base's lift (BASE above); light colours are lifted less, so the bright worn spots do not burn
--- out to white. bk = the key of BASE.
+-- itself - turned here too, the colours came out twice as saturated: a royal blue as pure blue, measured). The grey
+-- base's lift (BASE above); light colours are lifted less, so the bright worn spots do not burn out to white. bk =
+-- the key of BASE.
 local CAP = 1.35
 local function kitName(bk, c)
 	local name = "sgpaint_" .. bk .. "_" .. string.format("%06x", c)
@@ -460,6 +506,19 @@ local function kitName(bk, c)
 	local r, g, b = SpaceGrid.IntColor(c)
 	r, g, b = r / 255, g / 255, b / 255
 	local k = math.min(d.lift, CAP / math.max(r, g, b, 0.001))
+	-- the wall's status light keeps its blue on a coloured wall: its glow is turned up by what the colour takes away
+	-- (the shader takes a value up to 1 as a picker's, a bigger one as light)
+	local glow
+	if d.glow then
+		local t = {}
+		for i, v in ipairs({ r, g, b }) do
+			v = math.max(v * k, 0.012)
+			v = d.glow / (v > 1 and v or v ^ 2.2)
+			t[i] = v > 1 and v or v ^ (1 / 2.2)
+		end
+		glow = string.format("[%.3f %.3f %.3f]", t[1], t[2], t[3])
+		r, g, b = math.max(r, 0.012 / k), math.max(g, 0.012 / k), math.max(b, 0.012 / k)   -- (a pure black would leave nothing to turn up)
+	end
 	made[name] = CreateMaterial(name, "VertexLitGeneric", {
 		["$basetexture"] = d.tex,
 		["$bumpmap"] = d.bump,
@@ -468,10 +527,12 @@ local function kitName(bk, c)
 		["$phongboost"] = d.boost,
 		["$phongfresnelranges"] = d.fres,
 		["$phongtint"] = "[1 1 1]",
-		["$envmap"] = "env_cubemap",
+		["$envmap"] = ENVMAP,
 		["$envmaptint"] = d.env,
 		["$normalmapalphaenvmapmask"] = "1",
 		["$color2"] = string.format("[%.4f %.4f %.4f]", r * k, g * k, b * k),
+		["$selfillum"] = glow and "1" or nil,
+		["$selfillumtint"] = glow,
 	})
 	return name
 end
@@ -534,7 +595,7 @@ local function texName(bk, c, t, z)
 		kv["$phongexponent"] = d.exp
 		kv["$phongboost"] = d.boost
 		kv["$phongfresnelranges"] = d.fres
-		kv["$envmap"] = "env_cubemap"
+		kv["$envmap"] = ENVMAP
 		kv["$envmaptint"] = d.env
 		kv["$normalmapalphaenvmapmask"] = "1"
 	elseif src.bump then
@@ -643,10 +704,25 @@ end
 local function paintDrawn(v, paint)
 	if isentity(v) and IsValid(v) and v:EntIndex() == -1 then SpaceGrid.PaintModel(v, paint) end
 end
+-- (doors and gates as well - on a painted ship a great gate stayed dark. Their treads and grips have the deck's plating and
+-- keep it: the floor's paint is for floors)
+local doorPaint = setmetatable({}, { __mode = "k" })
+local function noFloor(paint)
+	if not paint or not (paint.f or paint.ft) then return paint end
+	local p, key = doorPaint[paint], SpaceGrid.PaintKey(paint)
+	if not p or p.key ~= key then
+		local q = {}
+		for k, v in pairs(paint) do if k ~= "f" and k ~= "ft" and k ~= "fs" then q[k] = v end end
+		p = { key = key, paint = q }
+		doorPaint[paint] = p
+	end
+	return p.paint
+end
 local function paintDevice(e)
 	local hull, pid = paintSource(e)
 	if not hull or not hull.SG or not hull.SG.parts[pid] then return end
 	local paint = SpaceGrid.PartPaint(hull, pid)
+	if e:GetClass() == "spacegrid_door" then paint = noFloor(paint) end
 	SpaceGrid.PaintModel(e, paint)
 	for _, v in pairs(e:GetTable()) do
 		if istable(v) then
@@ -658,10 +734,10 @@ local function paintDevice(e)
 end
 function SpaceGrid.PaintDevices(hull)
 	if not IsValid(hull) then return end
-	for _, e in ipairs(hull:GetChildren()) do
+	for _, e in pairs(hull:GetChildren()) do
 		if e:GetNWInt("SGPid", -1) >= 0 then
 			paintDevice(e)
-			for _, c in ipairs(e:GetChildren()) do paintDevice(c) end
+			for _, c in pairs(e:GetChildren()) do paintDevice(c) end
 		end
 	end
 end
@@ -806,10 +882,10 @@ end
 -- a texture's small picture (an unlit copy of its picture); a few made per frame, so a page of them does not stall
 local thumbs, budgetFrame = {}, -1
 local slowFrame = -1
--- Where a texture comes from - for a mark on the textures other players may not have: the game's own and Half-Life 2's
--- (every copy of the game has those) and the kit's are not marked; one only a mounted game has (Counter-Strike: Source,
--- ...) names that game; any other comes from an addon. (The search paths, measured in a test run: base textures
--- under "MOD" or "hl2", a mounted game's under its folder, addons' under "THIRDPARTY".)
+--
+--
+--
+--
 local origins, games = {}, nil
 function SpaceGrid.PaintTexOrigin(t)
 	if not t or t == "" or string.sub(t, 1, 17) == "models/spacegrid/" then return nil end
@@ -883,7 +959,7 @@ local function kitThumb(s, tinted)
 end
 
 -- The C menu's window draws itself (dark, light text), whatever Derma skin the player has: with some dark skins the
--- drop-down was a white field with white text (seen in the test pictures)
+-- drop-down was a white field with white text
 local WC = {
 	bg = Color(14, 20, 30, 245), bar = Color(24, 32, 46, 255), field = Color(10, 14, 22, 255), edge = Color(44, 70, 110, 255),
 	button = Color(36, 52, 76, 255), hover = Color(52, 80, 118, 255), accent = Color(56, 150, 240, 255),
@@ -894,7 +970,10 @@ local function darkField(p)
 		draw.RoundedBox(4, 0, 0, w, h, self.Hovered and WC.hover or WC.field)
 		surface.SetDrawColor((self.HasFocus and self:HasFocus() or self.Hovered) and WC.accent or WC.edge)
 		surface.DrawOutlinedRect(0, 0, w, h)
-		if self.DrawTextEntryText then self:DrawTextEntryText(WC.text, WC.accent, WC.text) end
+		if not self.DrawTextEntryText then return end
+		local hint = self:GetText() == "" and self:GetPlaceholderText()
+		if hint and hint ~= "" then draw.SimpleText(hint, "DermaDefault", 5, h / 2, WC.dim, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+		self:DrawTextEntryText(WC.text, WC.accent, WC.text)
 	end
 	if p.SetTextColor then p:SetTextColor(WC.text) end
 end
@@ -1227,6 +1306,74 @@ local function surfaceSheet(parent, wide, dark)
 	return sheet
 end
 
+-- ---- the saved look for new parts
+local NEW_FILE = "spacegrid_paint_new.txt"
+local newLook   -- (false: none saved yet; a table without entries: the kit's own look)
+function SpaceGrid.PaintNewLook()
+	if newLook == nil then
+		local t = util.JSONToTable(file.Read(NEW_FILE, "DATA") or "")
+		newLook = istable(t) and (SpaceGrid.PaintNorm(t) or {}) or false
+	end
+	return newLook
+end
+local function tellNew()
+	local p = SpaceGrid.PaintNewLook()
+	if not p then return end
+	local set = {}
+	for _, s in ipairs(SpaceGrid.PaintSurfaces) do
+		set[s .. "m"], set[s .. "c"], set[s .. "t"], set[s .. "s"] = 1, p[s], p[s .. "t"], p[s .. "s"]
+	end
+	net.Start("SpaceGrid.NewLook")
+	writeSet(set)
+	net.SendToServer()
+end
+hook.Add("InitPostEntity", "SpaceGrid.NewLook", tellNew)
+if IsValid(LocalPlayer()) then tellNew() end   -- (this file read again in the game)
+function SpaceGrid.PaintNewSave()
+	newLook = SpaceGrid.PaintMix(nil, SpaceGrid.PaintSettings()) or {}
+	file.Write(NEW_FILE, util.TableToJSON(newLook))
+	tellNew()
+end
+
+-- the switch, the saved look as four small pictures (outside, inside, ceiling, floor) and the button that saves it.
+-- save: with the button (where the look is chosen: the paint tool and the C menu's window)
+local function newStrip(dark)
+	local strip = vgui.Create("DPanel")
+	strip:SetTall(44)
+	strip.Paint = function(self, w, h)
+		local p = SpaceGrid.PaintNewLook()
+		if not p then return end
+		for k, s in ipairs(SpaceGrid.PaintSurfaces) do
+			local x = (k - 1) * (h + 4)
+			local t, c = p[s .. "t"], p[s]
+			local m = t and thumbOf(t) or (not t and kitThumb(s, c ~= nil)) or nil
+			surface.SetDrawColor(dark and WC.field or Color(40, 40, 40))
+			surface.DrawRect(x, 0, h, h)
+			if m then
+				surface.SetMaterial(m)
+				if c then surface.SetDrawColor(SpaceGrid.IntColor(c)) else surface.SetDrawColor(color_white) end
+				surface.DrawTexturedRect(x + 2, 2, h - 4, h - 4)
+			end
+		end
+	end
+	-- (which picture is which: the word under the mouse)
+	strip.Think = function(self)
+		local s = SpaceGrid.PaintSurfaces[math.floor(self:CursorPos() / (self:GetTall() + 4)) + 1]
+		local tip = s and SpaceGrid.PaintNewLook() and SpaceGrid.T(SpaceGrid.PaintSurfaceText[s]) or ""
+		if self.SGTip ~= tip then self.SGTip = tip self:SetTooltip(tip ~= "" and tip or false) end
+	end
+	return strip
+end
+-- (switched on with nothing saved yet: the look that is set now)
+local function newSwitched(_, on) if on and not SpaceGrid.PaintNewLook() then SpaceGrid.PaintNewSave() end end
+function SpaceGrid.PaintNewControls(form, save)
+	local T = SpaceGrid.T
+	form:CheckBox(T("paint.new"), SpaceGrid.PaintNewCV).OnChange = newSwitched
+	form:ControlHelp(T("paint.new_help"))
+	form:AddItem(newStrip(false))
+	if save then form:Button(T("paint.new_save")).DoClick = SpaceGrid.PaintNewSave end
+end
+
 function SpaceGrid.PaintControls(form)
 	form:CheckBox(SpaceGrid.T("paint.same"), SpaceGrid.PaintSameCV)
 	form:ControlHelp(SpaceGrid.T("paint.same_help"))
@@ -1343,6 +1490,31 @@ function SpaceGrid.OpenPaintWindow(prop, hull, tr)
 	same:SetText(T("paint.same") .. "  -  " .. T("paint.same_help"))
 	same:SetConVar(SpaceGrid.PaintSameCV)
 	same:SetTextColor(WC.text)
+	-- (new parts in the saved look: the switch, its pictures, the button that saves the look set here)
+	local new = vgui.Create("DPanel", f)
+	new:SetPaintBackground(false)
+	new:Dock(TOP)
+	new:SetTall(26)
+	new:DockMargin(2, 2, 0, 6)
+	local sw = vgui.Create("DCheckBoxLabel", new)
+	sw:SetText(T("paint.new"))
+	sw:SetConVar(SpaceGrid.PaintNewCV)
+	sw:SetTextColor(WC.text)
+	sw:SetTooltip(T("paint.new_help"))
+	sw.OnChange = newSwitched
+	sw:Dock(LEFT)
+	sw:SetWide(200)
+	local strip = newStrip(true)
+	strip:SetParent(new)
+	strip:Dock(LEFT)
+	strip:SetWide(120)
+	local keep = vgui.Create("DButton", new)
+	keep:SetText(T("paint.new_save"))
+	keep:SetTooltip(T("paint.new_help"))
+	darkButton(keep)
+	keep:Dock(FILL)
+	keep:DockMargin(6, 0, 0, 0)
+	keep.DoClick = SpaceGrid.PaintNewSave
 	local sheet = surfaceSheet(f, true, true)
 	sheet:Dock(FILL)
 	-- the part the window is for, in the paint it would get, while the window is open
@@ -1361,5 +1533,4 @@ end
 
 -- the menu word in the game's language
 local function words() language.Add("spacegrid.prop.paint", SpaceGrid.T("prop.paint")) end
-words()
-cvars.AddChangeCallback("gmod_language", function() timer.Simple(0, words) end, "SpaceGrid.PaintWords")
+SpaceGrid.OnLanguage("PaintWords", words)

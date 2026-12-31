@@ -1,0 +1,11 @@
+"VertexLitGeneric"
+{
+	"$basetexture" "models/spacegrid/sg_plant"
+	"$bumpmap" "models/spacegrid/sg_plant_n"
+	"$halflambert" "1"
+	"$phong" "1"
+	"$phongexponent" "10"
+	"$phongboost" "0.4"
+	"$phongfresnelranges" "[0.2 0.5 1]"
+	"$phongtint" "[.8 1 .7]"
+}

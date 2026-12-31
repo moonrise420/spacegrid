@@ -75,10 +75,10 @@ local function giveSeats(hull, core)
 	giveGuns(hull, core)
 end
 
--- The automatic core exists only while somebody flies the ship: it is made when a player sits down at a pilot
--- seat (SpaceGrid.TakeHelm) and taken off when the ship is built on while nobody sits at its helm (DropIdleCore,
--- called by SpaceGrid.Commit). A core on a ship that was being built crashed the game in its physics - the full
--- suite crashed five times with it and passed 101 of 101 without it.
+--
+--
+--
+--
 function SpaceGrid.DropIdleCore(hull)
 	local core = hull.SGCore
 	if not IsValid(core) or not core.SGAuto then return end
@@ -100,7 +100,7 @@ end
 
 -- will building on this hull park it (DropIdleCore: its automatic core flying, nobody at the helm)? A piece cut off it then
 -- parks as well - it took the flight it had and flew off on its own while the rest stood still, with whoever stood on the
--- seam (hunt_cutseam / hunt_cutroof)
+-- seam
 function SpaceGrid.WillPark(hull)
 	local core = IsValid(hull) and hull.SGCore
 	if not IsValid(core) or not core.SGAuto then return false end
@@ -117,7 +117,8 @@ function SpaceGrid.SyncCore(hull)
 	if IsValid(core) then
 		core:SetNWEntity("starcore_walk_on", hull)
 		if core.SGAuto then giveSeats(hull, core) else giveGuns(hull, core) end
-		core.NextScan = 0     -- (it looks at the changed ship again right away)
+		-- (it looks at the changed ship again right away - with a new keel as soon as that is linked to it: SyncKeel)
+		if not (IsValid(hull.SGKeel) and (hull.SGKeel.SGHolds or 0) > 0) then core.NextScan = 0 end
 	end
 end
 
@@ -142,7 +143,8 @@ function SpaceGrid.MakeCore(hull)
 		if core.CPPISetOwner then core:CPPISetOwner(owner) end
 		core:SetCreator(owner)
 	end
-	constraint.Weld(core, IsValid(hull.SGKeel) and hull.SGKeel or hull, 0, 0, 0, true, false)   -- (the keel moves the ship: sv_keel.lua)
+	core.SGRestP, core.SGRestA = hull:WorldToLocal(core:GetPos()), hull:WorldToLocalAngles(core:GetAngles())
+	if IsValid(hull.SGKeel) then SpaceGrid.WeldCore(core, hull.SGKeel) else constraint.Weld(core, hull, 0, 0, 0, true, false) end   -- (the keel moves the ship: sv_keel.lua)
 	hull:DeleteOnRemove(core)
 	hull.SGCore = core
 	core:SetNWEntity("starcore_walk_on", hull)   -- (who walks in the ship goes with the hull: StarCore sh_walk.lua)
@@ -150,8 +152,8 @@ function SpaceGrid.MakeCore(hull)
 	-- stays with the ship for the next core
 	core:CallOnRemove("SpaceGrid.KeepHull", function(c)
 		if IsValid(hull) and c.HullMax and c.HullMax > 0 and c.Hull then hull.SGHullFrac = math.Clamp(c.Hull / c.HullMax, 0, 1) end
-		-- gone while the pilot sits (the same play test: the HUD went and the ship fell out of the sky): the ship gets
-		-- its next core at once and the pilot keeps the helm. Not after a destroyed ship's end.
+		--
+		--
 		local pseat = c.PilotSeat
 		local ply = IsValid(pseat) and pseat:GetDriver()
 		if c.Destroyed or not IsValid(ply) then return end
@@ -257,7 +259,7 @@ hook.Add("StarCore.Event", "SpaceGrid.Wreck", function(core, ev)
 		if IsValid(e) and e.SpaceGridHull and not e.SGWreck then
 			e.SGWreck = true
 			-- the ship is one body: StarCore lets it fall as it is instead of throwing and spinning it like a loose
-			-- part (it was flung 270-460 units and lay on its side or back; test wreckfall)
+			-- part (it was flung 270-460 units and lay on its side or back)
 			e.StarCoreWreckDrop = true
 			if IsValid(e.SGKeel) then e.SGKeel.StarCoreWreckDrop = true end
 			e:SetNWBool("SGWreck", true)

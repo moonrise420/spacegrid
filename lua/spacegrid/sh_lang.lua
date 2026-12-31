@@ -1,4 +1,5 @@
--- SpaceGrid: its texts in the game's language. One file for each language in lua/spacegrid/lang/ (key -> text; the
+-- SpaceGrid: its texts in the game's language - with Ascension Gates installed in the one the player chose for it
+-- (sg_language, which starts as the game's), as StarCore and PowerGrid do: all our addons speak one language. One file for each language in lua/spacegrid/lang/ (key -> text; the
 -- same twelve languages as PowerGrid), written by tools/sg_lang.py (en) and by hand / translators (the others).
 -- SpaceGrid.T(key) gives a text in this player's language, in English where his language has none. A part's name:
 -- SpaceGrid.PartName(def). The server knows no player's language: it sends a key (SpaceGrid.Say) and the player's own
@@ -14,17 +15,48 @@ for _, code in ipairs(SpaceGrid.LangCodes) do
 	end
 end
 
-local function current()
-	if CLIENT then
-		local cv = GetConVar("gmod_language")
-		return cv and string.lower(cv:GetString()) or "en"
+local OLD = { croatian = "hr", czech = "cs", dutch = "nl", english = "en", estonian = "et", french = "fr", german = "de", hungarian = "hu",
+	russian = "ru", spanish = "es-es", swedish = "sv-se", turkish = "tr", uk = "ru" }   -- (names sg_language had before)
+local codes = {}   -- what a setting says -> the language of ours
+local function codeOf(want)
+	local c = codes[want]
+	if not c then
+		c = string.lower(want)
+		c = OLD[c] or c
+		if not SpaceGrid.Lang[c] then
+			local two = string.sub(c, 1, 2)
+			c = "en"
+			for _, k in ipairs(SpaceGrid.LangCodes) do
+				if SpaceGrid.Lang[k] and string.sub(k, 1, 2) == two then c = k break end   -- ("sv" -> "sv-se")
+			end
+		end
+		codes[want] = c
 	end
-	return "en"
+	return c
+end
+local function current()
+	if SERVER then return "en" end
+	local sg, cv = GetConVar("sg_language"), GetConVar("gmod_language")
+	local want = sg and sg:GetString() or ""
+	if want == "" then want = cv and cv:GetString() or "en" end
+	return codeOf(want)
+end
+SpaceGrid.Language = current   -- the language of the texts here, one of LangCodes
+
+-- texts handed to the game once (tool names, menu words: language.Add): fn runs now, when all addons are loaded, and
+-- whenever the language changes
+if CLIENT then
+	local fns = {}
+	function SpaceGrid.OnLanguage(id, fn) fns[id] = fn fn() end
+	local function again() timer.Simple(0.1, function() for _, fn in pairs(fns) do fn() end end) end
+	hook.Add("InitPostEntity", "SpaceGrid.Language", again)
+	cvars.AddChangeCallback("gmod_language", again, "SpaceGrid.Language")
+	cvars.AddChangeCallback("sg_language", again, "SpaceGrid.Language")
 end
 
 function SpaceGrid.T(key, lang)
 	lang = lang or current()
-	local t = SpaceGrid.Lang[lang] or SpaceGrid.Lang[string.sub(lang, 1, 2)]
+	local t = SpaceGrid.Lang[lang] or SpaceGrid.Lang[codeOf(lang)]
 	local s = t and t[key]
 	if s == nil or s == "" then
 		local en = SpaceGrid.Lang.en

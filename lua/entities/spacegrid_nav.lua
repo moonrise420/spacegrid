@@ -180,3 +180,5 @@ function ENT:DrawTranslucent()
 	end
 	cam.End3D2D()
 end
+-- (cut off at the horizon of a gate the ship flies through, cl_gate.lua)
+ENT.DrawTranslucent = SpaceGrid.CutAtGate(ENT.DrawTranslucent)

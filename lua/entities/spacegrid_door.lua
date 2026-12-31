@@ -33,12 +33,13 @@ local QUAD = {
 	[64] = { "models/spacegrid/door_quad_s_side.mdl", "models/spacegrid/door_quad_s_top.mdl" },
 	[128] = { "models/spacegrid/door_quad_m_side.mdl", "models/spacegrid/door_quad_m_top.mdl" },
 }
-local GATE = { [3] = "shutter", [4] = "blast", [5] = "jaws" }      -- models/spacegrid/gate_<name>_<width>.mdl
+local GATE = { [3] = "shutter", [4] = "blast", [5] = "jaws", [6] = "ramp" }      -- models/spacegrid/gate_<name>_<width>.mdl
 -- move = seconds to open or close; pass = seconds after the start of opening until one can pass (a gate is solid
 -- again as long before it has shut); set = its sounds (sh_sounds.lua)
 local KIND = {
 	[0] = { move = 0.35, pass = 0 }, [1] = { move = 0.9, pass = 0.45 }, [2] = { move = 0.8, pass = 0.4 },
 	[3] = { move = 3.0, pass = 1.3, set = "gate" }, [4] = { move = 4.0, pass = 2.0, set = "gate2" }, [5] = { move = 5.0, pass = 2.6, set = "gate3" },
+	[6] = { move = 3.0, pass = 1.2, set = "gate" },   -- (a cargo ramp: its leaf is spacegrid_ramp.lua)
 }
 
 function ENT:SetupDataTables()
@@ -86,7 +87,7 @@ function ENT:Initialize()
 		local w, kind = self:GetWide(), self:GetKind()
 		local quad = kind == 1 and QUAD[w]
 		if GATE[kind] then
-			self:SetModel(("models/spacegrid/gate_%s_%d.mdl"):format(GATE[kind], w))
+			self:SetModel(("models/spacegrid/gate_%s_%s.mdl"):format(GATE[kind], w .. (GATE[kind] == "ramp" and "_" .. self:SGTall() or "")))
 		else
 			self:SetModel(kind == 2 and IRIS or quad and quad[1] or LEAF[w] or LEAF[64])
 		end
@@ -204,6 +205,10 @@ if SERVER then
 			return
 		end
 		local hull = self:GetParent()
+		if IsValid(hull) and SpaceGrid.Powered and not SpaceGrid.Powered(hull) then
+			self.SGHandOpen = not self:GetOpen()   -- (no ship energy: open and shut by hand, sv_doors.lua)
+			return
+		end
 		if IsValid(hull) and hull.CPPICanTool and hull:CPPICanTool(ply, "spacegrid_build") == false then
 			SpaceGrid.Play(self, SpaceGrid.Sounds.denied, 60, 0.5)
 			return
@@ -263,7 +268,7 @@ else
 
 	function ENT:Draw()
 		local w, tall = self:GetWide(), self:SGTall()
-		if w <= 0 then return end
+		if w <= 0 or self:GetKind() == 6 then return end
 		if self.SGWide ~= w or self.SGHigh ~= tall then
 			self.SGWide, self.SGHigh = w, tall
 			self:SetRenderBounds(Vector(-20, -w, -tall / 2 - 2), Vector(20, w, tall / 2 + 10))
@@ -396,6 +401,8 @@ else
 			render.DrawSprite(self:LocalToWorld(at), 26, 26, RED)
 		end
 	end
+	-- (cut off at the horizon of a gate the ship flies through, cl_gate.lua)
+	ENT.Draw, ENT.DrawTranslucent = SpaceGrid.CutAtGate(ENT.Draw), SpaceGrid.CutAtGate(ENT.DrawTranslucent)
 
 	function ENT:OnRemove()
 		if IsValid(self.SGTop) then self.SGTop:Remove() end

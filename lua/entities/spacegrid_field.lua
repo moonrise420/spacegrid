@@ -150,6 +150,15 @@ if SERVER then
 		if WireLib and WireLib.Remove then WireLib.Remove(self) end
 	end
 else
+	-- a field lying in a roof or a deck (the hatch over stairs) is a clear sheet: the room below, the sky above show through
+	local clear
+	local function clearMaterial()
+		if not clear then
+			clear = CreateMaterial("spacegrid_field_clear", "UnlitGeneric", {
+				["$basetexture"] = "models/spacegrid/sg_field_clear", ["$translucent"] = "1", ["$vertexalpha"] = "1", ["$vertexcolor"] = "1", ["$nocull"] = "1" })
+		end
+		return clear
+	end
 	local sheet
 	local function material()
 		if not sheet then
@@ -180,7 +189,10 @@ else
 		local pos, ang = self:GetPos(), self:GetAngles()
 		local lf, up = -ang:Right(), ang:Up()
 		local u, v, drift = w / 64, h / 64, CurTime() * 0.03
-		render.SetMaterial(material())
+		local hull = self:GetParent()
+		local lies = math.abs(ang:Forward():Dot(IsValid(hull) and hull:GetUp() or vector_up)) > 0.7
+		self.SGClear = lies   -- (tests read it)
+		render.SetMaterial(lies and clearMaterial() or material())
 		mesh.Begin(MATERIAL_QUADS, 1)
 		for _, c in ipairs({ { -1, -1 }, { -1, 1 }, { 1, 1 }, { 1, -1 } }) do
 			mesh.Position(pos + lf * (c[1] * w / 2) + up * (c[2] * h / 2))
@@ -190,4 +202,6 @@ else
 		end
 		mesh.End()
 	end
+	-- (cut off at the horizon of a gate the ship flies through, cl_gate.lua)
+	ENT.DrawTranslucent = SpaceGrid.CutAtGate(ENT.DrawTranslucent)
 end

@@ -7,7 +7,9 @@
 	"$phongboost" "2.0"
 	"$phongfresnelranges" "[0.4 0.7 1]"
 	"$phongtint" "[1 0.86 0.7]"
-	"$envmap" "env_cubemap"
+	"$envmap" "models/spacegrid/sg_env"
 	"$envmaptint" "[.03 .028 .025]"
 	"$normalmapalphaenvmapmask" "1"
+	"$selfillum" "1"
+	"$selfillumtint" "[1.2 1.2 1.2]"
 }

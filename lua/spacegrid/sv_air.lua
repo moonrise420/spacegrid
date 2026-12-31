@@ -104,13 +104,41 @@ local function jointShut(hull, st, pos)
 	return IsValid(f) and f:GetOn()
 end
 
+-- The ways through the hatches over stairs (sh_core.lua) out of room `sec` of part p: the keys (part, room) they lead
+-- to; second: true when one stands open to space (no part above and its field off).
+function SpaceGrid.HatchWays(hull, st, p, sec)
+	local hs = SpaceGrid.StateHatches(st).of[p.id]
+	if not hs then return nil end
+	local out, leak = {}, false
+	for _, h in ipairs(hs) do
+		local c = (h.mn + h.mx) / 2
+		local function room(o, up)   -- (the part's room at the hatch: a place in it right under or over the opening)
+			local q = Vector(math.Clamp(c.x, o.mn.x + 10, o.mx.x - 10), math.Clamp(c.y, o.mn.y + 10, o.mx.y - 10), up and h.mx.z + 20 or h.mn.z - 20)
+			return SpaceGrid.AirSection(SpaceGrid.Parts[o.t], (WorldToLocal(q, angle_zero, o.pos, o.ang)))
+		end
+		local mine
+		for _, o in ipairs(h.below) do if o == p and room(o, false) == sec then mine = true end end
+		for _, o in ipairs(h.above) do if o == p and room(o, true) == sec then mine = true end end
+		if mine then
+			for _, o in ipairs(h.below) do if o ~= p then out[#out + 1] = o.id * 65536 + room(o, false) end end
+			for _, o in ipairs(h.above) do if o ~= p then out[#out + 1] = o.id * 65536 + room(o, true) end end
+			if h.open then
+				local g = hull.SGFields and hull.SGFields["h" .. h.stairs.id]
+				if not (g and IsValid(g[1]) and g[1]:GetOn()) then leak = true end
+			end
+		end
+	end
+	return out, leak
+end
+
 -- Is the room at a place of the hull (hull space) sealed? true / false; nil = the place is in no part.
 -- The answer for a whole room is kept for a moment (doors move, parts come and go): many players ask twice a second.
 local KEEP = 0.4
 function SpaceGrid.SealedAt(hull, lpos)
 	local st = hull.SG
 	if not st then return nil end
-	local part = SpaceGrid.StatePartAt(st, lpos, 0)
+	-- (the room a thing stands in, not the thing: on stairs in an open hall "sealed" was the answer for the stairs)
+	local part = SpaceGrid.StatePartAt(st, lpos, 0, true) or SpaceGrid.StatePartAt(st, lpos, 0)
 	if not part then return nil end
 	local def = SpaceGrid.Parts[part.t]
 	local q = WorldToLocal(lpos, angle_zero, part.pos, part.ang)
@@ -133,11 +161,18 @@ function SpaceGrid.SealedAt(hull, lpos)
 			local pdef = SpaceGrid.Parts[p.t]
 			local air = pdef.SGAir or airOf(pdef)
 			for i, port in ipairs(pdef.ports) do
-				if air.port[i] == sec and not SpaceGrid.IsMount(port.type) then
+				-- (a mount leads on only as a cell of a doorway in the wall, sh_core.lua)
+				if air.port[i] == sec and (not SpaceGrid.IsMount(port.type) or (p.links[i] and p.links[i].wall)) then
 					local l = p.links[i]
 					local o = l and st.parts[l[1]]
 					-- an opening that leads outside - unless its end wall shuts it (sh_core.lua, StateEnds)
-					if not o and not (st.ends and st.ends[SpaceGrid.PortKey(p.ports[i].pos)]) then sealed = false break end
+					if not o then
+						local ek = SpaceGrid.PortKey(p.ports[i].pos)
+						-- (or a ship docked at it with its collar, sv_collar.lua)
+						local e, g = st.ends and st.ends[ek], hull.SGFields and hull.SGFields["j" .. ek]
+						local off = e and e.step and g and IsValid(g[1]) and not g[1]:GetOn()   -- (stairs stand there, its field is off: sh_steps.lua)
+						if (not e or off) and not (hull.SGCollars and hull.SGCollars[ek] and SpaceGrid.CollarHolds(hull, ek)) then sealed = false break end
+					end
 					-- a wall in the joint (sh_core.lua, JointSeals): no way through - a force field only while it holds
 					if o and jointShut(hull, st, p.ports[i].pos) then o = nil end
 					if o then
@@ -146,6 +181,11 @@ function SpaceGrid.SealedAt(hull, lpos)
 						if not seen[k2] then seen[k2] = true; queue[#queue + 1] = k2 end
 					end
 				end
+			end
+			local ways, leak = SpaceGrid.HatchWays(hull, st, p, sec)
+			if leak then sealed = false end
+			for _, k2 in ipairs(ways or {}) do
+				if not seen[k2] then seen[k2] = true; queue[#queue + 1] = k2 end
 			end
 			for _, pl in ipairs(air.planes) do
 				if passes(hull, pid, pl) then

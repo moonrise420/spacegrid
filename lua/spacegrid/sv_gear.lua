@@ -34,6 +34,8 @@ function SpaceGrid.SetGear(hull, up)
 	end
 	hull.SGDirty = true
 	SpaceGrid.Commit(hull, true)   -- (no building: the StarCore core stays, sv_hull.lua)
+	local S = SpaceGrid.Sounds and SpaceGrid.Sounds.gear
+	SpaceGrid.Play(hull, S and (up and S.back or S.out), 80, 0.8)
 	return true
 end
 
@@ -53,7 +55,8 @@ end
 timer.Create("SpaceGrid.Gear", 0.5, 0, function()
 	local now = CurTime()
 	for _, hull in ipairs(ents.FindByClass("spacegrid_hull")) do
-		if hull.SG and (hull.SGGearHold or 0) < now then
+		-- (not in somebody's physgun: the ship's body is made anew with the legs, it would fall out of the hand)
+		if hull.SG and not hull.SGHeldBy and (hull.SGGearHold or 0) < now then
 			local has, up = SpaceGrid.GearState(hull)
 			if has then
 				local phys = SpaceGrid.Body(hull)   -- (the keel: sv_keel.lua)

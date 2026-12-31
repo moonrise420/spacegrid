@@ -51,6 +51,7 @@ if SERVER then
 		if not IsValid(hull) then return end
 		if hull.CPPICanTool and hull:CPPICanTool(ply, "spacegrid_build") == false then return end
 		SpaceGrid.SetLights(hull, not SpaceGrid.LightsOn(hull))
+		SpaceGrid.Play(self, SpaceGrid.Sounds and SpaceGrid.Sounds.light, 60, 0.5)
 	end
 
 	function ENT:TriggerInput(name, value)

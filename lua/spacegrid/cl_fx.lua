@@ -28,11 +28,33 @@ local function nozzles(hull)
 	return list
 end
 
--- (skips the depth pass and the 3D skybox's own pass - the same test cl_breach.lua uses; suite glowsky measured the
--- arguments on gm_flatgrass and sb_gooniverse_v4: the jets show in the main view on both)
+-- a jet that reaches back into an open gate ends at its horizon: as a ship came out, its flame stood out of the gate's back for a
+-- moment (rcfargate). True: a clip plane is set, cutEnd() takes it off.
+local cutWas
+local function cutJet(horizons, wp, wd, reach)
+	for _, eh in ipairs(horizons) do
+		if IsValid(eh) and eh:GetColor().a > 0 then
+			local n, at = eh:GetForward(), eh:GetPos()
+			local d, v = (wp - at):Dot(n), wd:Dot(n)
+			if d >= 0 and v < 0 and d < reach * -v and (wp + wd * (d / -v)):Distance(at) < eh:BoundingRadius() * 1.1 then
+				cutWas = render.EnableClipping(true)
+				render.PushCustomClipPlane(n, n:Dot(at))
+				return true
+			end
+		end
+	end
+end
+local function cutEnd()
+	render.PopCustomClipPlane()
+	render.EnableClipping(cutWas or false)
+end
+
+--
+--
 hook.Add("PostDrawTranslucentRenderables", "SpaceGrid.Glow", function(depth, _, sky3d)
 	if depth or sky3d or not cv:GetBool() then return end
 	local eye, now = EyePos(), RealTime()
+	local horizons = ents.FindByClass("event_horizon")
 	for _, hull in ipairs(ents.FindByClass("spacegrid_hull")) do
 		if hull.SG and not hull:IsDormant() and hull:GetPos():DistToSqr(eye) < RANGE * RANGE then
 			local list = nozzles(hull)
@@ -56,12 +78,15 @@ hook.Add("PostDrawTranslucentRenderables", "SpaceGrid.Glow", function(depth, _, 
 					local flick = 0.92 + 0.08 * math.sin(now * 31 + hull:EntIndex())
 					for _, g in ipairs(list) do
 						local wp = hull:LocalToWorld(g.pos)
+						-- (past the horizon it flies through, or in the wormhole: not seen)
+						if SpaceGrid.PastGate(hull, wp) or hull.SGUnseen then continue end
 						local wd = hull:LocalToWorld(g.pos + g.dir) - wp
 						local r = g.r
 						-- The throat: a hot white heart. Behind it the jet: glows that lie into each other and thin out
 						-- towards its end - one flame, not a row of dots (the first try,: six small glows far apart read
 						-- as a string of beads; a glow's bright middle is a small part of its square).
 						local k = (0.45 + pow * 0.75) * flick
+						local cut = horizons[1] and cutJet(horizons, wp, wd, r * (3.5 + 6.0 * pow))
 						render.DrawSprite(wp + wd * (r * 0.2), r * 6.5 * k, r * 6.5 * k, CORE)
 						local len = r * (1.0 + 6.0 * pow)
 						-- (a soft line through its whole length holds the thin end together)
@@ -82,6 +107,7 @@ hook.Add("PostDrawTranslucentRenderables", "SpaceGrid.Glow", function(depth, _, 
 							render.DrawSprite(wp + wd * (len * f), s, s, c)
 						end
 						NEAR.a = 255
+						if cut then cutEnd() end
 					end
 					JET.a = 255
 				end

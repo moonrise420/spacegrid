@@ -6,6 +6,7 @@
 local TAP = 0.35      -- seconds between press and release that still count as a tap
 local TAP_DOOR = 1.5  -- (on a door, a gate or a switch)
 local REACH = 220
+local BIG, BIG_REACH = 900, 300   -- (doors and fields this wide - the great halls' - answer from further away, tool gun or not)
 local USE_REACH = 128   -- (E without the tool gun: the game's own Use reached a field that was on 104 away)
 
 -- (and E did nothing on an iris hatch) A field that is off and an open door keep only a thin strip one had to hit
@@ -19,10 +20,11 @@ function SpaceGrid.SheetOnRay(start, dir, reach, filter)
 	for _, cls in ipairs(SHEETS) do
 		for _, e in ipairs(ents.FindByClass(cls)) do
 			if e.SGSheetBounds then
-				local r = reach + math.max(e:GetWide(), e:GetTall(), 96)
+				local far = e:GetWide() >= BIG and math.max(reach, BIG_REACH) or reach
+				local r = far + math.max(e:GetWide(), e:GetTall(), 96)
 				if e:GetPos():DistToSqr(start) < r * r then
 					local mn, mx = e:SGSheetBounds()
-					local hit = util.IntersectRayWithOBB(start, dir * reach, e:GetPos(), e:GetAngles(), mn, mx)
+					local hit = util.IntersectRayWithOBB(start, dir * far, e:GetPos(), e:GetAngles(), mn, mx)
 					local t = hit and hit:Distance(start)
 					if t and (not bt or t < bt) then best, bt = e, t end
 				end
@@ -40,6 +42,35 @@ hook.Add("FindUseEntity", "SpaceGrid.Sheet", function(ply, ent)
 	if IsValid(ent) and not ent.SpaceGridHull then return end
 	local s = SpaceGrid.SheetOnRay(ply:EyePos(), ply:GetAimVector(), USE_REACH, ply)
 	if s then return s end
+end)
+
+-- Put a player on a spot of a ship (world): the pad, the hatch, the bunk. On a server StarCore carries somebody who was just moved
+-- only from his next own move on; until then a flying ship leaves him behind, 36 units at 800 a second (flyuse) and farther in
+-- boost. For the first few ticks he is put back on his spot, and StarCore's carrying is told the ship's place of that moment:
+-- from the older one it knew, it carried him a tick's way too far.
+local PUT = 6   -- ticks
+local putting = {}
+local function place(ply, at)
+	ply:SetPos(at)
+	local last = ply.StarCoreWalkLast
+	if last and IsValid(last.base) then last.pos, last.ang, last.tick = last.base:GetPos(), last.base:GetAngles(), engine.TickCount() end
+	ply.StarCoreEnd = nil
+	if ply.StarCoreWalkSpot then ply.StarCoreWalkSpot = at end
+end
+function SpaceGrid.PutAboard(ply, hull, at)
+	place(ply, at)
+	putting[ply] = { hull = hull, lp = hull:WorldToLocal(at), till = engine.TickCount() + PUT }
+end
+hook.Add("Tick", "SpaceGrid.PutAboard", function()
+	for ply, q in pairs(putting) do
+		if not IsValid(ply) or not IsValid(q.hull) or not ply:Alive() or ply:InVehicle() or ply:GetMoveType() ~= MOVETYPE_WALK or engine.TickCount() > q.till then
+			putting[ply] = nil
+		else
+			local d = q.hull:WorldToLocal(ply:GetPos()) - q.lp
+			d.z = 0
+			if d:LengthSqr() > 4 * 4 then place(ply, q.hull:LocalToWorld(q.lp)) end
+		end
+	end
 end)
 
 -- may this Use be ignored because the tool has the key? (asked by everything that answers Use)

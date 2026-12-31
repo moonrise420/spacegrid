@@ -120,3 +120,12 @@ hook.Add("Move", "SpaceGrid.Ladder", function(ply, mv)
 	v.z = v.z + (cvGravity and cvGravity:GetFloat() or 600) * FrameTime() * 0.5
 	mv:SetVelocity(v)
 end)
+
+-- asleep in a cryo pod (sv_crew.lua): no step, no jump, no crouching - but still a walking player, so the flying ship carries
+-- him along. On server and client alike.
+local STILL = bit.bnot(bit.bor(IN_FORWARD, IN_BACK, IN_MOVELEFT, IN_MOVERIGHT, IN_JUMP, IN_DUCK))
+hook.Add("SetupMove", "SpaceGrid.CryoStill", function(ply, mv)
+	if not ply:GetNW2Bool("SGCryo") then return end
+	mv:SetForwardSpeed(0) mv:SetSideSpeed(0) mv:SetUpSpeed(0)
+	mv:SetButtons(bit.band(mv:GetButtons(), STILL))
+end)

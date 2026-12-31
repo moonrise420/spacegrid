@@ -1,7 +1,7 @@
--- SpaceGrid: every sound of the kit in one place. All are recordings that ship with the game - the addon only names
--- them. The author chose them by ear (its database document board/picks). His rule: where he chose nothing
--- there is no sound - so a use without an entry here stays silent, and nothing plays a sound that is not in this
--- table.
+--
+--
+--
+--
 SpaceGrid.Sounds = {
 	-- one set for each kind of door: first = with the first movement (bolts), open / close = the movement,
 	-- stop = when it has come to rest, hiss = air (airlock)
@@ -46,7 +46,7 @@ SpaceGrid.Sounds = {
 		fan = "ambient/machines/city_ventpump_loop1.wav",
 		desk = "ambient/machines/combine_terminal_idle1.wav",
 	},
-	-- chosen for parts that do not exist yet
+	-- light: the light switch and a floodlight, by hand; gear: the legs come out / fold in
 	light = "buttons/button1.wav",
 	lift = { move = "plats/elevator_move_loop1.wav", stop = "plats/elevator_stop1.wav" },
 	gear = { out = "npc/turret_floor/deploy.wav", back = "npc/turret_floor/retract.wav" },
@@ -118,6 +118,37 @@ SpaceGrid.Sounds = {
 		ring_loop = "ambient/levels/labs/machine_ring_resonance_loop1.wav",
 	},
 	gun_turn = "vehicles/tank_turret_loop1.wav",
+	-- the working parts (sound board): an entry missing here is silent. pad: send, arrive, deny; clamp: grab,
+	-- pull_loop, hold, free; yard: work, hole, done; crew: med, galley, armoury, cryo, cryo_out;
+	-- energy: low, empty, back
+	pad = {
+		send = "ambient/machines/teleport1.wav",
+		arrive = "ambient/machines/teleport4.wav",
+		deny = "buttons/combine_button_locked.wav",
+	},
+	clamp = {
+		grab = "doors/drawbridge_stop1.wav",
+		pull_loop = "doors/heavy_metal_move1.wav",           -- (no loop of its own: started again as long as it pulls)
+		hold = "doors/door_metal_large_chamber_close1.wav",
+		free = "ambient/levels/citadel/pod_open1.wav",
+	},
+	yard = {
+		work = "ambient/energy/spark1.wav",
+		hole = "plats/hall_elev_door.wav",
+		done = "buttons/button14.wav",
+	},
+	crew = {
+		med = "items/medcharge4.wav",                        -- (loops: played for a moment only, SpaceGrid.PlayFor)
+		galley = "npc/barnacle/barnacle_gulp1.wav",
+		armoury = "items/ammo_pickup.wav",
+		cryo = "ambient/levels/citadel/pod_close1.wav",
+		cryo_out = "ambient/levels/citadel/pod_open1.wav",
+	},
+	energy = {
+		low = "npc/turret_floor/ping.wav",
+		empty = "ambient/machines/thumper_shutdown1.wav",
+		back = "ambient/machines/thumper_startup1.wav",
+	},
 }
 
 -- an entry as file, volume, pitch: a list of files gives one of them at random, { file, volume, pitch } its own values
@@ -137,6 +168,16 @@ function SpaceGrid.Play(where, snd, level, volume)
 	elseif IsValid(where) then
 		where:EmitSound(snd, level or 65, pitch, volume or 0.6)
 	end
+end
+
+-- a file that loops by itself, played on an entity for secs seconds, then faded out
+function SpaceGrid.PlayFor(ent, snd, secs, level, volume)
+	if not snd or not IsValid(ent) then return end
+	local file, vol, pitch = pick(snd, volume)
+	local s = CreateSound(ent, file)
+	s:SetSoundLevel(level or 65)
+	s:PlayEx(vol or 0.6, pitch)
+	timer.Simple(secs, function() if IsValid(ent) then s:FadeOut(0.3) end end)
 end
 
 -- a looping sound kept on an entity under `key`: on = start it (once), off = stop it; no file = silence.

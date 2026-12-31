@@ -33,51 +33,63 @@ P.DOCKED, P.BOOST, P.FLY, P.LANDED = DOCKED, BOOST, FLY, LANDED
 -- The three pods (section 4). Pod space: the model's own. dock, dockAng: where the pod sits in its dock
 --  (dock space = part space); out: the way out of the dock (dock space) seats: the seat's middle, the way its sitter
 --  faces (f) and his up (u), pod space v0: the speed it leaves the dock with;
---  drift: seconds before the drive lights; burnDir, accel, burn: the drive flames: the drive bells (flames toward
---  pod -x); jets: the drop pod's braking jets (flames toward pod +x) up: the pod's axis that points up
---  while it comes down on a planet; descent: its sink speed there (the drop pod: its fall speed with the slabs
---  open); brake, touch: the drop pod's braking jets and its speed on the ground free: seconds it does not
---  touch its own ship; eye: the window view (just past the nose: the pods have no inside - from within the model one saw
---  loose bits of its shell); mid, cam: the camera from behind rays: the dock's box for the Use key
---  and the Wire tool (dock space: from just inside the wall to the pod's front) solid: the docked pod's own boxes
---  (dock space): a player stands on it and walks against it (spacegrid_pod_dock.lua) level: its window view keeps
---  level and turns freely (the drop pod's sitters look across it: with their own view one saw the armour slabs from
---  within, and a pod on a side wall was seen lying on its side)
+--  drift: seconds before the drive lights; burnDir, accel, burn: the drive flames: the drives' nozzle mouths and
+--  radii (flames toward pod -x, while the drive burns; the capsule's also while it brakes its sink); steer: the
+--  lifeboat's steering jets (with its drives, smaller); jets: the drop pod's retro rockets (flames forward and out
+--  past the heat shield's rim, dir) - concepts_ /contract_models.md section 1 way: the middle of the hatch way on the
+--  dock's wall (dock space): the inside hatch (spacegrid_pod_dock.lua) up: the pod's axis that points up while
+--  it comes down on a planet; descent: its sink speed there (the drop pod: its fall speed with the slabs open);
+--  brake, touch: the drop pod's braking jets and its speed on the ground free: seconds it does not touch its
+--  own ship; eye: the window view (just past the nose: the pods have no inside - from within the model one saw loose bits
+--  of its shell); mid, cam: the camera from behind rays: the dock's box for the Use key and the
+--  Wire tool (dock space: from just inside the wall to the pod's front) solid: the docked pod's own boxes (dock
+--  space): a player stands on it and walks against it (spacegrid_pod_dock.lua) level: its window view keeps level and
+--  turns freely (the drop pod's sitters look across it: with their own view one saw the armour slabs from within, and
+--  a pod on a side wall was seen lying on its side)
 local X, Z = Vector(1, 0, 0), Vector(0, 0, 1)
+-- (the drop pod's retro rockets: canted 21.8 deg outwards on the diagonals)
+local function retro(sy, sz)
+	return { pos = Vector(80.07, 33.68 * sy, 33.68 * sz), dir = Vector(0.9285, 0.2626 * sy, 0.2626 * sz), r = 6.5 }
+end
 P.Kinds = {
 	capsule = {
-		model = "models/spacegrid/pod_capsule.mdl", mass = 80,
-		dock = Vector(5, 0, 0), dockAng = Angle(0, 0, 0), out = Vector(1, 0, 0),
+		model = "models/spacegrid/pod_capsule.mdl", mass = 75,
+		dock = Vector(5, 0, 0), dockAng = Angle(0, 0, 0), out = Vector(1, 0, 0), way = Vector(0, 0, 0),
 		seats = { { pos = Vector(40, 0, -10), f = X, u = Z } },
 		v0 = 260, drift = 0, burnDir = X, accel = 750, burn = 2.4,
-		flames = { { pos = Vector(-7, 0, 0), r = 12 } },
+		flames = { { pos = Vector(10, 20.15, 20.15), r = 6.3 }, { pos = Vector(10, -20.15, 20.15), r = 6.3 },
+			{ pos = Vector(10, -20.15, -20.15), r = 6.3 }, { pos = Vector(10, 20.15, -20.15), r = 6.3 } },
 		up = X, descent = 140,
 		free = 1.0, eye = Vector(92, 0, 0), mid = Vector(40, 0, 0), cam = 240,
 		rays = { Vector(-10, -44, -44), Vector(94, 44, 44) },
 		solid = { { Vector(12, -22, -22), Vector(78, 22, 22) }, { Vector(78, -14, -14), Vector(91, 14, 14) } },
 	},
 	lifeboat = {
-		model = "models/spacegrid/pod_lifeboat.mdl", mass = 275,
-		dock = Vector(44.5, 64, 0), dockAng = Angle(0, 90, 0), out = Vector(1, 0, 0),
+		model = "models/spacegrid/pod_lifeboat.mdl", mass = 295,
+		dock = Vector(44.5, 64, 0), dockAng = Angle(0, 90, 0), out = Vector(1, 0, 0), way = Vector(0, 60, 0),
 		seats = {
 			{ pos = Vector(12, 13, -16), f = X, u = Z }, { pos = Vector(12, -13, -16), f = X, u = Z },
 			{ pos = Vector(-26, 13, -16), f = X, u = Z }, { pos = Vector(-26, -13, -16), f = X, u = Z },
 		},
 		v0 = 220, drift = 0.9, burnDir = X, accel = 600, burn = 3.0,
-		flames = { { pos = Vector(-86, 14, 0), r = 13 }, { pos = Vector(-86, -14, 0), r = 13 } },
+		flames = { { pos = Vector(-97, 15.5, 0), r = 13 }, { pos = Vector(-97, -15.5, 0), r = 13 } },
+		steer = { { pos = Vector(-88, 0, 19), r = 3.6 }, { pos = Vector(-88, 0, -19), r = 3.6 } },
 		up = Z, descent = 140,
 		free = 2.0, eye = Vector(94, 0, 8), mid = Vector(0, 0, 0), cam = 400,
-		rays = { Vector(-10, -26, -47), Vector(80, 150, 47) },
-		solid = { { Vector(12, -22, -31), Vector(77, 104, 29) }, { Vector(12, 104, -31), Vector(77, 146, 6) } },
+		-- (the stern reaches 11 further, to pod x -97 = dock y -33; its engine block is narrower)
+		rays = { Vector(-10, -37, -47), Vector(80, 150, 47) },
+		solid = { { Vector(12, -18, -31), Vector(77, 104, 29) }, { Vector(12, 104, -31), Vector(77, 146, 6) },
+			{ Vector(15, -33, -15), Vector(74, -18, 15) } },
 	},
 	drop = {
-		model = "models/spacegrid/pod_drop.mdl", mass = 405,
-		dock = Vector(16, 0, 0), dockAng = Angle(0, 0, 0), out = Vector(1, 0, 0),
+		model = "models/spacegrid/pod_drop.mdl", mass = 385,
+		dock = Vector(16, 0, 0), dockAng = Angle(0, 0, 0), out = Vector(1, 0, 0), way = Vector(0, 0, 0),
 		-- (upright when it stands: their backs to the hull's side of the pod, heads to the hatch)
 		seats = { { pos = Vector(44, 13, 0), f = Z, u = -X }, { pos = Vector(44, -13, 0), f = Z, u = -X } },
 		v0 = 320, drift = 0, burnDir = X, accel = 500, burn = 0.8,
-		flames = { { pos = Vector(-8, 0, 0), r = 11 } },
-		jets = { Vector(84, 29.7, 29.7), Vector(84, -29.7, 29.7), Vector(84, -29.7, -29.7), Vector(84, 29.7, -29.7) },
+		flames = { { pos = Vector(1, 21.92, 21.92), r = 4.6 }, { pos = Vector(1, -21.92, 21.92), r = 4.6 },
+			{ pos = Vector(1, -21.92, -21.92), r = 4.6 }, { pos = Vector(1, 21.92, -21.92), r = 4.6 } },
+		jets = { retro(1, 1), retro(-1, 1), retro(-1, -1), retro(1, -1) },
 		up = -X, descent = 900, brake = 1100, touch = 70, slabs = true,
 		free = 1.0, eye = Vector(144, 0, 0), level = true, mid = Vector(55, 0, 0), cam = 330,
 		rays = { Vector(-10, -54, -54), Vector(140, 54, 54) },
@@ -492,7 +504,9 @@ if SERVER then
 		local at
 		if pod:GetState() == DOCKED and IsValid(pod.SGDock) then
 			local dock = pod.SGDock
-			local base = K.kind == "lifeboat" and Vector(0, 60, 0) or Vector(0, 0, 0)
+			local base = K.way
+			-- (out through the inside hatch: it opens and shuts behind him)
+			if dock.SGHatchPass then dock:SGHatchPass() end
 			for _, c in ipairs(INSIDE) do
 				local p = floorUnder(dock:LocalToWorld(base + c), ply)
 				if p and fits(p, ply) then at = p break end
@@ -614,23 +628,34 @@ else
 		return self:GetState() == BOOST and now - self:GetLaunchAt() >= K.drift
 	end
 
-	-- a drive's flame: a cone of glows along `dir` from the bell, a white core in it (drawn twice: it must show in daylight)
+	-- a drive's flame: a cone of glows along `dir` from the bell, a white core in it (drawn twice: it must show in daylight).
+	-- (the glows lie close into each other - one flame, not a row of beads - also for the small nozzles)
 	local function flame(pos, dir, r, fl, big)
 		render.SetMaterial(GLOW)
-		local n = big and 7 or 4
-		local step = r * (big and 1.15 or 0.8)
-		for i = 0, n - 1 do
-			local s = r * (big and 4.2 or 2.4) * (1 - i / (n + 2)) * fl
-			cFlame.a = 255 * (1 - i / (n + 0.5))
-			local at = pos + dir * (step * i)
+		local n = big and 14 or 9
+		local len = r * (big and 8 or 4.5) * fl
+		for i = 0, n do
+			local f = i / n
+			local s = r * (big and 3.6 or 2.4) * (1 - 0.65 * f) * fl
+			cFlame.a = 255 * (1 - 0.85 * f)
+			local at = pos + dir * (len * f)
 			render.DrawSprite(at, s, s, cFlame)
-			if i < 3 then render.DrawSprite(at, s * 0.6, s * 0.6, cFlame) end
+			if f < 0.3 then render.DrawSprite(at, s * 0.6, s * 0.6, cFlame) end
 		end
 		local c = r * (big and 2.2 or 1.3) * fl
 		render.DrawSprite(pos + dir * (r * 0.4), c, c, cCore)
 		render.DrawSprite(pos + dir * (r * 0.4), c * 0.6, c * 0.6, cCore)
 	end
 
+	-- a nozzle's way out in the world (pod space dir, default -x)
+	local function jetDir(self, j)
+		if not j.dir then return -self:GetForward() end
+		local a = self:GetAngles()
+		return a:Forward() * j.dir.x - a:Right() * j.dir.y + a:Up() * j.dir.z
+	end
+
+	-- (a flame at every nozzle mouth of the new drives - capsule 4, lifeboat 2 + 2 steering jets, drop pod 4 kick
+	-- drives and 4 retro rockets)
 	function ENT:DrawTranslucent()
 		local K = P.KindOf(self)
 		local now = CurTime()
@@ -641,11 +666,13 @@ else
 		local back = -self:GetForward()
 		if burning or (brake and K.kind == "capsule") then
 			for _, f in ipairs(K.flames) do flame(self:LocalToWorld(f.pos), back, f.r, fl, burning) end
+			if burning and K.steer then
+				for _, f in ipairs(K.steer) do flame(self:LocalToWorld(f.pos), back, f.r, fl, false) end
+			end
 		end
 		if brake and K.jets then
-			local fwd = -back
 			cJet.a = 255
-			for _, j in ipairs(K.jets) do flame(self:LocalToWorld(j), fwd, 8, fl, false) end
+			for _, j in ipairs(K.jets) do flame(self:LocalToWorld(j.pos), jetDir(self, j), j.r, fl, true) end
 		end
 	end
 
@@ -656,10 +683,10 @@ else
 		local burning = self:SGBurning(K, now)
 		if not burning and not (self:GetBrake() and K.jets) then return end
 		local back = -self:GetForward()
-		local first = burning and self:LocalToWorld(K.flames[1].pos) or self:LocalToWorld(K.jets[1])
+		local first = burning and self:LocalToWorld(K.flames[1].pos) or self:LocalToWorld(K.jets[1].pos)
 		local dl = DynamicLight(self:EntIndex())
 		if dl then
-			dl.pos = first + (burning and back or -back) * 20
+			dl.pos = first + (burning and back or jetDir(self, K.jets[1])) * 20
 			dl.r, dl.g, dl.b = 120, 190, 255
 			dl.brightness = 2
 			dl.size = burning and 260 or 160
@@ -674,9 +701,9 @@ else
 		end
 		emitter:SetPos(first)
 		local list = burning and K.flames or K.jets
-		local dir = burning and back or -back
 		for _, f in ipairs(list) do
-			local p = emitter:Add(SMOKE[math.random(1, 9)], self:LocalToWorld(f.pos or f) + dir * 10)
+			local dir = burning and back or jetDir(self, f)
+			local p = emitter:Add(SMOKE[math.random(1, 9)], self:LocalToWorld(f.pos) + dir * 10)
 			if p then
 				p:SetVelocity(dir * 140 + self:GetVelocity() * 0.4 + VectorRand() * 20)
 				p:SetAirResistance(60)

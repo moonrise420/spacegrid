@@ -15,6 +15,7 @@ local ROOT_MODEL = "models/props_junk/popcan01a.mdl"   -- never drawn: an entity
 
 function ENT:SetupDataTables()
 	self:NetworkVar("Int", 0, "SGRev")   -- counts the changes of the part list; the clients ask for the list when it moved
+	self:NetworkVar("Float", 0, "SGCame")   -- when it came out of a gate: told together with its new place (cl_gate.lua)
 end
 
 function ENT:Initialize()
@@ -26,6 +27,7 @@ function ENT:Initialize()
 		self:SetMoveType(MOVETYPE_VPHYSICS)
 		self:SetSolid(SOLID_VPHYSICS)
 		self:SetUseType(SIMPLE_USE)
+		if SpaceGrid.WatchTouch then SpaceGrid.WatchTouch(self) end   -- (sv_crowd.lua)
 		local phys = self:GetPhysicsObject()
 		if IsValid(phys) then phys:EnableMotion(false) end   -- a new hull is frozen: building stays calm
 		if giveBack then giveBack() end
@@ -49,7 +51,14 @@ function ENT:SGRebuild()
 	local state = SERVER and SpaceGrid.KeelState and SpaceGrid.KeelState(self) or nil
 	-- (what moves where the new body is made keeps its motion when it is frozen: sv_hull.lua KeepMotion)
 	local giveBack = SERVER and SpaceGrid.KeepMotion and SpaceGrid.KeepMotion(self, mn, mx)
-	local ok = self:PhysicsInitMultiConvex(conv, "metal")
+	-- (its size and pieces are known before its body is there: as soon as it is, the game asks what may touch it, and the
+	-- answer counts them - sv_crowd.lua)
+	self.SGMins, self.SGMaxs, self.SGPieces = mn, mx, #conv
+	if SERVER then
+		self.SGConv, self.SGSpots = conv, nil
+		self:SetCustomCollisionCheck(self.SGHeldBy ~= nil or #conv >= SpaceGrid.CROWD_ASK)
+	end
+	local ok = SpaceGrid.MakeBody(self, conv, SERVER and math.Clamp(mass, 1, 50000) or nil)
 	self.SGPhysOk = ok
 	if SERVER then
 		self:SetMoveType(MOVETYPE_VPHYSICS)
@@ -57,13 +66,11 @@ function ENT:SGRebuild()
 	end
 	self:EnableCustomCollisions(true)
 	self:SetCollisionBounds(mn, mx)
-	self.SGMins, self.SGMaxs, self.SGPieces = mn, mx, #conv
 	local phys = self:GetPhysicsObject()
 	if IsValid(phys) then
 		if SERVER then
 			-- the ship one sees stays a frozen body that is put where its keel is after every physics step; the keel flies,
 			-- falls and lands (sv_keel.lua). A frozen body is the one thing the physics' pair lists never count.
-			phys:SetMass(math.Clamp(mass, 1, 50000))
 			phys:EnableMotion(false)
 			if giveBack then giveBack() end
 			self.StarCoreFollower = true   -- (StarCore moves the keel, not this)
@@ -81,9 +88,17 @@ end
 if SERVER then
 	-- Use on the ship: sit down on the seat one looks at (sv_doors.lua); looking at a landing leg: fold or unfold
 	-- the legs (sv_gear.lua)
+	-- held with the physgun it is a moving body: what is welded to it goes with it (sv_keel.lua)
+	function ENT:PhysicsUpdate(phys)
+		if self.SGHeldBy then SpaceGrid.HeldStep(self, phys) end
+	end
 	function ENT:Use(ply)
+		if ply.SGCryo and SpaceGrid.UseCrew and SpaceGrid.UseCrew(self, ply) then return end   -- (asleep in a cryo pod: Use only wakes)
 		if SpaceGrid.UseSeat and SpaceGrid.UseSeat(self, ply) then return end
+		if SpaceGrid.UsePad and SpaceGrid.UsePad(self, ply) then return end   -- standing on a transport pad (spacegrid_pad.lua)
 		if SpaceGrid.UseGear and SpaceGrid.UseGear(self, ply) then return end
+		if SpaceGrid.UseHatch and SpaceGrid.UseHatch(self, ply) then return end   -- a maintenance hatch: in or out (sv_hatch.lua)
+		if SpaceGrid.UseCrew and SpaceGrid.UseCrew(self, ply) then return end   -- in a crew room: heal, eat, ... (sv_crew.lua)
 		if SpaceGrid.UseLift then SpaceGrid.UseLift(self, ply) end   -- looking at a lift shaft: the lift comes (sv_devices.lua)
 	end
 
@@ -131,7 +146,12 @@ if SERVER then
 	function ENT:OnEntityCopyTableFinish(data)
 		data.SG, data.SGMins, data.SGMaxs, data.SGOwner = nil, nil, nil, nil
 		data.SGDupe = self:SGSave()
-		data.SGDupeOpen = table.GetKeys(self.SG.open or {})
+		data.SGDupeOpen = {}
+		-- (an end a docked ship holds open is not saved open: sv_collar.lua)
+		for k in pairs(self.SG.open or {}) do
+			local c = self.SGCollars and self.SGCollars[k]
+			if not c or c.was then data.SGDupeOpen[#data.SGDupeOpen + 1] = k end
+		end
 		-- (frozen or not is the keel's: the hull itself is a shadow that always "moves")
 		local body = SpaceGrid.Body(self)
 		data.SGFrozen = not (IsValid(body) and body:IsMotionEnabled())
@@ -140,6 +160,8 @@ if SERVER then
 	duplicator.Allow("spacegrid_hull")
 	duplicator.RegisterEntityClass("spacegrid_hull", function(ply, data)
 		if IsValid(ply) and not gamemode.Call("PlayerSpawnSENT", ply, "spacegrid_hull") then return end
+		-- (a pasted ship's parts count against the part limit, sv_hull.lua)
+		if IsValid(ply) and SpaceGrid.OverLimit and SpaceGrid.OverLimit(ply, 0, istable(data.SGDupe) and #data.SGDupe or 0) then return end
 		local e = ents.Create("spacegrid_hull")
 		if not IsValid(e) then return end
 		e:SetPos(data.Pos or vector_origin)
@@ -164,12 +186,12 @@ if SERVER then
 			local frozen = SpaceGrid.TooBig(e)
 			if data.SGFrozen ~= nil then frozen = frozen or data.SGFrozen else frozen = frozen or po.Frozen end
 			-- (by the keel's own way: a new keel is held until its links are made, then let go - set moving at once, it moved in
-			-- its own hull in that tick, the way of the 11-21 crash)
+			-- its own hull in that tick, a former crash)
 			if SpaceGrid.KeelWant then SpaceGrid.KeelWant(e, not frozen) else phys:EnableMotion(not frozen) if not frozen then phys:Wake() end end
 		end
 		-- pasted into another ship (a player pastes where he looks; the copy of a flying ship onto it): the two keels lay in
-		-- each other and threw both ships at 1500-1800 (hunt_pastenear) - they do not meet until apart, as the two halves of
-		-- a cut
+		-- each other and threw both ships at 1500-1800 - they do not meet until apart, as the two halves of a cut
+		--
 		if SpaceGrid.KeelApartOverlap then SpaceGrid.KeelApartOverlap(e) end
 		return e
 	end, "Data")

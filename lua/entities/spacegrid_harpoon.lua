@@ -547,6 +547,331 @@ else
 	end
 	local CABLE_COLOR = Color(70, 70, 76)
 
+	-- The cable's way: straight while nothing is between drum and bolt; else bent once round what is in the way (the
+	-- own hull when the load hangs under the ship, another ship, a prop; round a hull with as many bends as it needs) -, a test showed it straight through
+	-- the hull. Looked for every 0.1 s: from where the straight line hits, out to the sides square to the cable,
+	-- the nearest point from which both halves are clear, then drawn in close to that edge.
+	-- SpaceGrid hulls: on the client a line trace goes through them (: the cable still straight through the
+	-- hull with the trace alone), so the line is also tried against each hull's collision boxes - the same pieces its
+	-- body is made of (SpaceGrid.StateCollision), each as its box in hull space, kept until the hull changes. 1
+	-- unit smaller all round: a cable along a wall does not count as through it.
+	local hullList, hullListAt = {}, 0
+	local function hullBoxes(h)
+		local st = h.SG
+		if not (st and st.count and st.count > 0) then return {} end
+		local key = (h.GetSGRev and h:GetSGRev() or 0) .. ":" .. st.count .. ":" .. (st.cuts and #st.cuts or 0)
+		if h.SGCableKey == key then return h.SGCableBoxes end
+		local list, flat = {}, {}
+		for i, pts in ipairs((SpaceGrid.StateCollision(st))) do
+			local mn, mx = Vector(pts[1]), Vector(pts[1])
+			for _, v in ipairs(pts) do
+				mn.x, mn.y, mn.z = math.min(mn.x, v.x), math.min(mn.y, v.y), math.min(mn.z, v.z)
+				mx.x, mx.y, mx.z = math.max(mx.x, v.x), math.max(mx.y, v.y), math.max(mx.z, v.z)
+			end
+			list[i] = { mn + Vector(1, 1, 1), mx - Vector(1, 1, 1) }
+			local n = i * 6
+			flat[n - 5], flat[n - 4], flat[n - 3], flat[n - 2], flat[n - 1], flat[n] = mn.x + 1, mn.y + 1, mn.z + 1, mx.x - 1, mx.y - 1, mx.z - 1
+		end
+		-- (the box round the big pieces: walls, floors, roofs - without what stands on the hull)
+		local mn, mx
+		for _, bx in ipairs(list) do
+			local v = bx[2] - bx[1]
+			if math.max(v.x, v.y, v.z) >= 100 then
+				mn, mx = mn or Vector(bx[1]), mx or Vector(bx[2])
+				mn.x, mn.y, mn.z = math.min(mn.x, bx[1].x), math.min(mn.y, bx[1].y), math.min(mn.z, bx[1].z)
+				mx.x, mx.y, mx.z = math.max(mx.x, bx[2].x), math.max(mx.y, bx[2].y), math.max(mx.z, bx[2].z)
+			end
+		end
+		list.body = mn and { mn, mx }
+		list.flat = flat   -- (the same as plain numbers: a big ship has a thousand pieces, see boxesHit)
+		h.SGCableKey, h.SGCableBoxes = key, list
+		return list
+	end
+	local function inBox(q, mn, mx)
+		return q.x > mn.x and q.x < mx.x and q.y > mn.y and q.y < mx.y and q.z > mn.z and q.z < mx.z
+	end
+	-- set by bend: the pieces that never count (the harpoon's own mount), and what a line trace leaves out - what is
+	-- skipped and all hulls: those are looked at by their boxes alone (the trace saw the mount, the boxes did not, and
+	-- the cable went the long way round the ship; a test)
+	local ignored, traceSkip = {}, {}
+	-- is the place x, y, z (hull space) inside one of the boxes
+	local function inBoxes(list, x, y, z)
+		local f = list.flat
+		for n = 1, #list do
+			local k = n * 6
+			if x > f[k - 5] and x < f[k - 2] and y > f[k - 4] and y < f[k - 1] and z > f[k - 3] and z < f[k] and not ignored[list[n]] then return true end
+		end
+		return false
+	end
+	-- is q inside one of a hull's boxes
+	local function hullInside(q, skip)
+		for _, h in ipairs(hullList) do
+			if IsValid(h) and h.SGMins and not (skip and table.HasValue(skip, h)) then
+				local lq = WorldToLocal(q, angle_zero, h:GetPos(), h:GetAngles())
+				if inBox(lq, h.SGMins, h.SGMaxs) and inBoxes(hullBoxes(h), lq.x, lq.y, lq.z) then return true end
+			end
+		end
+		return false
+	end
+	-- the boxes the line o..o+d (hull space) goes through: with out all of them, added to it; returns the nearest and
+	-- where on the line. A box the line starts in does not count.
+	local function boxesHit(list, o, d, out, h)
+		local f = list.flat
+		local ox, oy, oz = o.x, o.y, o.z
+		local ix, iy, iz = 1 / (d.x ~= 0 and d.x or 1e-9), 1 / (d.y ~= 0 and d.y or 1e-9), 1 / (d.z ~= 0 and d.z or 1e-9)
+		local min, max = math.min, math.max
+		local best, bt
+		for n = 1, #list do
+			local k = n * 6
+			local x0, y0, z0, x1, y1, z1 = f[k - 5], f[k - 4], f[k - 3], f[k - 2], f[k - 1], f[k]
+			local ax, bx, ay, by, az, bz = (x0 - ox) * ix, (x1 - ox) * ix, (y0 - oy) * iy, (y1 - oy) * iy, (z0 - oz) * iz, (z1 - oz) * iz
+			local t0 = max(min(ax, bx), min(ay, by), min(az, bz))
+			local t1 = min(max(ax, bx), max(ay, by), max(az, bz))
+			if t0 <= t1 and t0 >= 0 and t0 <= 1 and not ignored[list[n]] then
+				if out then out[#out + 1] = { h, list[n][1], list[n][2] } end
+				if not bt or t0 < bt then best, bt = list[n], t0 end
+			end
+		end
+		return best, bt
+	end
+	-- the nearest place where a..b enters a hull's box (out: every box on the way, { hull, mn, mx })
+	local function hullHit(a, b, skip, out)
+		local now = RealTime()
+		if now - hullListAt > 1 then hullListAt, hullList = now, ents.FindByClass("spacegrid_hull") end
+		local bf, bh
+		for _, h in ipairs(hullList) do
+			if IsValid(h) and h.SGMins and not (skip and table.HasValue(skip, h)) then
+				local pos, ang = h:GetPos(), h:GetAngles()
+				local la = WorldToLocal(a, angle_zero, pos, ang)
+				local ld = WorldToLocal(b, angle_zero, pos, ang) - la
+				if inBox(la, h.SGMins, h.SGMaxs) or util.IntersectRayWithOBB(la, ld, vector_origin, angle_zero, h.SGMins, h.SGMaxs) then
+					local hit, t = boxesHit(hullBoxes(h), la, ld, out, h)
+					if hit and (not bf or t < bf) then bf, bh = t, h end
+				end
+			end
+		end
+		return bf and a + (b - a) * bf, bh
+	end
+	SpaceGrid.CableHullHit = hullHit   --
+	--
+	local function clear(a, b, skip, exact)
+		local near = exact and 0.01 or 100
+		local tr = util.TraceLine({ start = a, endpos = b, mask = MASK_SOLID, filter = traceSkip })
+		if tr.StartSolid then
+			-- (the drum sits inside its own mount's box on the hull - a debug run,: every way counted as blocked at its
+			-- start. Out of that first, if it is left within 40 units)
+			-- (FractionLeftSolid is not given for an entity's box: stepped out, 4 units at a time)
+			local dir = (b - a):GetNormalized()
+			local a0 = a
+			for k = 1, 10 do
+				a = a0 + dir * (4 * k)
+				tr = util.TraceLine({ start = a, endpos = b, mask = MASK_SOLID, filter = traceSkip })
+				if not tr.StartSolid then break end
+			end
+			if tr.StartSolid then return false, tr end
+		end
+		if tr.Hit and tr.HitPos:DistToSqr(b) >= near then return false, tr end   -- (within 10 of its end: what the bolt holds)
+		local hp = hullHit(a, b, skip)
+		if hp and hp:DistToSqr(b) >= near then return false, { HitPos = hp } end
+		return true, tr
+	end
+	-- the way round the hulls between start and b, as the list of its bends: always over the edges of the pieces that
+	-- are in the way (5 units out), the shortest first, up to 4 bends (over the roof's edge, then under the floor's).
+	-- (Not the edges of the ship's whole outline: that one is as high as the harpoon on the roof, and the cable bent up
+	-- into the air)
+	local AX = { "x", "y", "z" }
+	local function around(start, b, skip)
+		local open, seen, tests = { { at = start, n = 0, l = 0, est = start:Distance(b) } }, {}, 0
+		while tests < 120 do
+			local bi
+			for i, o in ipairs(open) do if not bi or o.est < open[bi].est then bi = i end end
+			if not bi then return nil end
+			local o = table.remove(open, bi)
+			tests = tests + 1
+			if not o.from or clear(o.from.at, o.at, skip, true) then
+				if o.from and clear(o.at, b, skip) then
+					local w = {}
+					while o.from do table.insert(w, 1, o.at) o = o.from end
+					-- (a bend that is not needed goes)
+					for n = #w - 1, 1, -1 do
+						if clear(w[n - 1] or start, w[n + 1], skip, true) then table.remove(w, n) end
+					end
+					return w
+				end
+				if o.n < 4 then
+					local on = {}
+					hullHit(o.at, b, skip, on)
+					local had = {}
+					for n = 1, #on do
+						local h = on[n][1]
+						local bd = not had[h] and hullBoxes(h).body
+						had[h] = true
+						if bd then on[#on + 1] = { h, bd[1], bd[2] } end
+					end
+					for _, x in ipairs(on) do
+						local list, pos, ang = hullBoxes(x[1]), x[1]:GetPos(), x[1]:GetAngles()
+						local lo, hi = x[2], x[3]
+						local ls = WorldToLocal(o.at, angle_zero, pos, ang)
+						local v = WorldToLocal(b, angle_zero, pos, ang) - ls
+						local vv = v:LengthSqr()
+						for a = 1, 3 do   -- (the 4 edges along each axis)
+							local A, I, J = AX[a], AX[a % 3 + 1], AX[(a + 1) % 3 + 1]
+							for e = 0, 3 do
+								local si, sj = e % 2 == 0 and -1 or 1, e < 2 and -1 or 1
+								local ei, ej = si < 0 and lo[I] or hi[I], sj < 0 and lo[J] or hi[J]
+								-- the place along the edge nearest the line
+								local q = Vector()
+								q[I], q[J], q[A] = ei + si * 5, ej + sj * 5, lo[A]
+								local w = q - ls
+								local den, B = vv - v[A] * v[A], v[A]
+								local t = den > 1e-6 and (B * v:Dot(w) - vv * w[A]) / den or (hi[A] - lo[A]) / 2
+								q[A] = lo[A] + math.Clamp(t, 0, hi[A] - lo[A])
+								-- (an edge of the ship, not one where two pieces meet flush: free beside both of its faces)
+								local function free(di, dj)
+									local p = Vector(q)
+									p[I], p[J] = ei + si * di, ej + sj * dj
+									return not inBoxes(list, p.x, p.y, p.z)
+								end
+								if free(5, 5) and free(5, -3) and free(-3, 5) then
+									q = LocalToWorld(q, angle_zero, pos, ang)
+									local step = o.at:Distance(q)
+									local key = math.floor(q.x / 16) .. " " .. math.floor(q.y / 16) .. " " .. math.floor(q.z / 16)
+									-- (a place reached before on a shorter way: no use)
+									if step > 1 and not (seen[key] and seen[key] <= o.l + step + 0.1) then
+										seen[key] = o.l + step
+										open[#open + 1] = { at = q, from = o, n = o.n + 1, l = o.l + step, est = o.l + step + q:Distance(b) * 1.3 }   -- (1.3: rather on from what is nearer the end - a third of the tries on a wide ship)
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+	-- the list of the cable's bends, nil = straight. dir: the bolt's way from its tail at b; the second answer is how far
+	-- along the bolt the cable's end was found free
+	local function bend(a, b, skip, up, dir)
+		local d = b - a
+		local len = d:Length()
+		if len < 40 then return nil end
+		d:Div(len)
+		local start = a + d * 6   -- (out of the tube first)
+		-- (its own mount, the piece the drum sits in or on, is nothing to go round)
+		ignored = {}
+		if RealTime() - hullListAt > 1 then hullListAt, hullList = RealTime(), ents.FindByClass("spacegrid_hull") end
+		traceSkip = {}
+		for _, e in ipairs(skip) do traceSkip[#traceSkip + 1] = e end
+		for _, h in ipairs(hullList) do
+			traceSkip[#traceSkip + 1] = h
+			if IsValid(h) and h.SGMins then
+				for _, k in ipairs({ 0, 14 }) do
+					local la = WorldToLocal(a - (up or vector_origin) * k, angle_zero, h:GetPos(), h:GetAngles())
+					if inBox(la, h.SGMins, h.SGMaxs) then
+						for _, bx in ipairs(hullBoxes(h)) do if inBox(la, bx[1], bx[2]) then ignored[bx] = true end end
+					end
+				end
+			end
+		end
+		-- (the drum sits a little inside the hull's collision where the gun stands on it - a test,: then every way from
+		-- it counted as blocked, and the cable went straight through the hull. The search starts above the mount,
+		-- along the gun's up, where it is free)
+		if up then
+			for k = 0, 12 do
+				local s0 = start + up * (4 * k)
+				local t0 = util.TraceLine({ start = s0, endpos = s0 + up, mask = MASK_SOLID, filter = traceSkip })
+				if not t0.StartSolid and not hullInside(s0, skip) then start = s0 break end
+			end
+		end
+		-- (a load dragged over the ground, or right under the hull: the bolt's tail dips into it, and every way counted as
+		-- blocked at its end, the cable went straight through the ship - tests. The search ends at the first free place
+		-- along the bolt then, else just above the ground)
+		local function free(q)
+			return not util.TraceLine({ start = q, endpos = q + Vector(0, 0, 1), mask = MASK_SOLID, filter = traceSkip }).StartSolid and not hullInside(q, skip)
+		end
+		local along
+		if not free(b) then
+			local b1
+			for k = 1, dir and 14 or 0 do
+				if free(b + dir * (4 * k)) then b1, along = b + dir * (4 * k), 4 * k break end
+			end
+			for k = 1, b1 and 0 or 12 do
+				if free(b + Vector(0, 0, 4 * k)) then b1 = b + Vector(0, 0, 4 * k) break end
+			end
+			b = b1 or b
+		end
+		local ok, tr = clear(start, b, skip)
+		if ok then return nil, along end
+		-- a hull in the way: over the edges of its pieces (see around)
+		local w = around(start, b, skip)
+		if w then return w, along end
+		local p = tr.HitPos
+		local u = d:Cross(Vector(0, 0, 1))
+		if u:LengthSqr() < 0.01 then u = d:Cross(Vector(1, 0, 0)) end
+		u:Normalize()
+		local v = d:Cross(u)
+		local best, bl
+		for k = 0, 7 do
+			local w = k * math.pi / 4
+			local off = u * math.cos(w) + v * math.sin(w)
+			local lo = 0
+			for step = 1, 12 do
+				local r = step * step * 6 + 8
+				local q = p + off * r
+				if clear(start, q, skip, true) and clear(q, b, skip) then
+					-- drawn in close to the edge: halved between the last blocked and the first clear distance
+					local hi = r
+					for _ = 1, 5 do
+						local mid = (lo + hi) * 0.5
+						local m = p + off * mid
+						if clear(start, m, skip, true) and clear(m, b, skip) then hi = mid else lo = mid end
+					end
+					q = p + off * (hi + 3)
+					local l = a:Distance(q) + q:Distance(b)
+					if not bl or l < bl then best, bl = q, l end
+					break
+				end
+				lo = r
+			end
+		end
+		-- (a way round far out of sight - a cable shooting up into the sky and back - is no way: then the line stays
+		-- straight)
+		if best and bl > len * 1.6 + 200 then return nil, along end
+		return best and { best }, along
+	end
+
+	SpaceGrid.CableWay = bend   --
+
+	local function wayLen(at, w, b)
+		local l = 0
+		for _, q in ipairs(w) do l, at = l + at:Distance(q), q end
+		return l + at:Distance(b)
+	end
+	-- a cable stays on its side of the hull: a new way that leaves the harpoon elsewhere is taken only when the old one is
+	-- blocked or more than 15 % longer (with the load under the ship it hopped from side to side)
+	local function steady(self, a, b, w)
+		local hull, old = self:GetParent(), self.SGBendRel
+		if not w or not IsValid(hull) then self.SGBendRel = nil return w end
+		if old and old.hull == hull then
+			local o = {}
+			for n, lp in ipairs(old) do o[n] = hull:LocalToWorld(lp) end
+			if o[1]:DistToSqr(w[1]) > 60 * 60 and wayLen(a, o, b) < wayLen(a, w, b) * 1.15 then
+				local at, ok = a, true
+				for n = 1, #o do
+					-- (the first stretch comes out of the harpoon's own mount, bend knows it as free)
+					if n > 1 and not clear(at, o[n], nil, true) then ok = false break end
+					at = o[n]
+				end
+				if ok and clear(at, b) then return o end
+			end
+		end
+		local rel = { hull = hull }
+		for n, q in ipairs(w) do rel[n] = hull:WorldToLocal(q) end
+		self.SGBendRel = rel
+		return w
+	end
+
 	local function model(self, key, mdl)
 		local m = self[key]
 		if not IsValid(m) then
@@ -594,6 +919,10 @@ else
 		local pos = self:GetPos()
 		local lo = Vector(math.min(pos.x, tail.x) - 120, math.min(pos.y, tail.y) - 120, math.min(pos.z, tail.z) - 120)
 		local hi = Vector(math.max(pos.x, tail.x) + 120, math.max(pos.y, tail.y) + 120, math.max(pos.z, tail.z) + 120)
+		for _, q in ipairs(self.SGBend or {}) do   -- (the cable's bends round something in the way)
+			lo = Vector(math.min(lo.x, q.x - 20), math.min(lo.y, q.y - 20), math.min(lo.z, q.z - 20))
+			hi = Vector(math.max(hi.x, q.x + 20), math.max(hi.y, q.y + 20), math.max(hi.z, q.z + 20))
+		end
 		self:SetRenderBoundsWS(lo, hi)
 		self.SGWide = true
 	end
@@ -603,9 +932,16 @@ else
 		if not (tube and drum and bolt) then return end
 		-- smooth between the server's ticks
 		local ft = math.min(FrameTime() * 12, 1)
-		self.SGY = self.SGY and math.NormalizeAngle(self.SGY + math.NormalizeAngle(self:GetYaw() - self.SGY) * ft) or self:GetYaw()
-		self.SGP = self.SGP and (self.SGP + (self:GetPitch() - self.SGP) * ft) or self:GetPitch()
 		local pos = self:GetPos()
+		local yaw, pitch = self:GetYaw(), self:GetPitch()
+		-- (a cable round the hull: the tube points where the cable leaves it, at the first bend - it stood with its back to
+		-- its own cable when the load hung behind an edge)
+		if self.SGBend and self:GetState() == HOOKED then
+			yaw, pitch = SpaceGrid.Weapons.AimAngles(K, pos, self:GetAngles(), self.SGBend[1])
+			pitch = math.Clamp(pitch, K.pitchMin, K.pitchMax)
+		end
+		self.SGY = self.SGY and math.NormalizeAngle(self.SGY + math.NormalizeAngle(yaw - self.SGY) * ft) or yaw
+		self.SGP = self.SGP and (self.SGP + (pitch - self.SGP) * ft) or pitch
 		local pv, _, _, head, gun = barrel(self, self.SGY, self.SGP)
 		local rest = LocalToWorld(REST_TAIL, angle_zero, pv, gun)
 		local tail, dir, out = self:SGBoltAt(rest)
@@ -618,8 +954,31 @@ else
 		if tail then
 			drawAt(bolt, tail, dir:Angle())
 			local from = LocalToWorld(CABLE_FROM, angle_zero, pv, gun)
+			local now = RealTime()
+			-- (the way is looked for from the middle of the head, which stays where it is while the tube turns)
+			-- (a device's forward is the way out of the hull: up, on a roof)
+			local mid = pos + self:GetForward() * K.pivot.x
+			-- (again when an end moved more than 2 units, at most every 0.1 s; at least every 0.5 s for what moves round it)
+			local moved = not self.SGBendA or self.SGBendA:DistToSqr(mid) > 4 or self.SGBendB:DistToSqr(tail) > 4
+			if not self.SGBendAt or (moved and now - self.SGBendAt > 0.1) or now - self.SGBendAt > 0.5 then
+				self.SGBendAt, self.SGBendA, self.SGBendB = now, Vector(mid), Vector(tail)
+				-- (what the bolt holds is no obstacle: the cable ends in it)
+				local held = self:GetState() == HOOKED and self:GetTarget() or nil
+				local t = SysTime()
+				self.SGBend, self.SGBendIn = bend(mid, tail, { self, LocalPlayer(), IsValid(held) and held or nil }, self:GetForward(), dir)
+				self.SGBend = steady(self, mid, tail + dir * (self.SGBendIn or 0), self.SGBend)
+				-- (a long search is not repeated every 0.1 s: at most 2 % of the time)
+				self.SGBendAt = now + math.min((SysTime() - t) * 50 - 0.1, 0.4)
+			end
 			render.SetMaterial(cableMaterial())
-			render.DrawBeam(from, tail, 1.6, 0, from:Distance(tail) / 32, CABLE_COLOR)
+			local at, l = from, 0
+			local function piece(q)
+				local n = l + at:Distance(q)
+				render.DrawBeam(at, q, 1.6, l / 32, n / 32, CABLE_COLOR)
+				at, l = q, n
+			end
+			for _, q in ipairs(self.SGBend or {}) do piece(q) end
+			piece(tail + dir * (self.SGBendIn or 0))   -- (its end at the first bit of the bolt that is out of the hull)
 		else
 			local _, ra = LocalToWorld(vector_origin, Angle(0, 90, 0), vector_origin, gun)   -- (its +x along the tube's +y)
 			drawAt(bolt, rest, ra)

@@ -34,6 +34,8 @@ for _, s in ipairs({ "o", "i", "c", "f" }) do
 end
 -- (one look on every surface - the Outside page's - until switched off: sh_paint.lua, SpaceGrid.PaintLink)
 TOOL.ClientConVar["same"] = "1"
+-- (new parts start in the player's saved look: sh_paint.lua, SpaceGrid.PaintNew)
+TOOL.ClientConVar["new"] = "0"
 TOOL.Information = { { name = "left" }, { name = "left_ship" }, { name = "right" }, { name = "reload" } }
 
 if CLIENT then
@@ -42,8 +44,7 @@ if CLIENT then
 			language.Add("tool.spacegrid_paint." .. k, SpaceGrid.T("tool.paint." .. k))
 		end
 	end
-	words()
-	cvars.AddChangeCallback("gmod_language", function() timer.Simple(0, words) end, "SpaceGrid.PaintToolWords")
+	SpaceGrid.OnLanguage("PaintToolWords", words)
 end
 
 local function settings(tool)
@@ -156,6 +157,7 @@ function TOOL.BuildCPanel(panel)
 	local T = SpaceGrid.T
 	panel:Help(T("paint.help"))
 	panel:Help(T("paint.cmenu"))
+	SpaceGrid.PaintNewControls(panel, true)
 	SpaceGrid.PaintControls(panel)
 	local b = panel:Button(T("paint.to_build"))
 	b.DoClick = function() spawnmenu.ActivateTool("spacegrid_build") end

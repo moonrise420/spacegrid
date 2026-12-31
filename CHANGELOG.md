@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.5.0
+The biggest update so far, with over 130 new parts. StarCore is required for flying (1.0.10 or newer).
+
+**Ready-made ships** (Ship shapes > Ready-made ships)
+- Dart fighter, Hopper shuttle, Swift scout, Packmule freighter, Bastion gunship, Prospector mining ship, Lantern science ship, Wayfarer explorer, Haven carrier, Drifter transport, Crescent cruiser.
+- One click builds the whole ship out of normal parts, one undo takes it back. Every part can be changed afterwards.
+
+**Ready-made rooms** (Rooms > Complete rooms)
+- Crew quarters, captain's cabin, mess with galley, lounge, medical bay, laboratory, command centre, war room, armoury, prison block, engine room, cargo store, workshop, cryo ward, transporter room, observation dome, hub, two-deck atrium.
+
+**New halls**
+- Titan halls XXXL: straight, long, corner, T-piece, crossing, with windows, with glass roof, with bridge, two storeys with ramp, dry dock, plaza, arena.
+- For them: titan bridge, nose and nine-bell engine, gates and flat doors of every kind, force field and glass plugs, bulkheads down to XXL, XL and L.
+- Great halls XXL with galleries, with a bridge, as garden, reactor hall, storage hall and ship workshop. Automatic great gate XXL.
+
+**Up and down**
+- Free-standing stairs, spirals and landings: they stack, lead up through a ship's floor and open a hatch in the ceiling. R on a railing opens that side.
+- Stairwells and spiral stairs M (square and round) in three stacking pieces, turning stairs S, wide stairs L and XL.
+- Freight lift M in three stacking pieces. Cargo ramps S to XXL that fold down; vehicles from size L.
+
+**Round and outside**
+- Curved corridors and rings in sizes S and M, saucer sections, round ends M, L and XL, neck XL.
+- Engine pod M, pylons S and M, large command tower, hull blades, sensor dish noses, navigation lights, ship name plates.
+
+**Furniture**
+- Corners with bench, desk, lockers or plants, dining table, planters with trees, five balcony pieces.
+
+**Building**
+- An opening takes a part of any size: the wall between the two sizes comes along. Doors, plugs and end walls keep the size of their opening.
+- Corridors join anywhere along a hall's wall. Small parts stand where you aim, on a grid of 32 units. Lamps and guns may stand on a hall's deck, outside parts may start a ship.
+- Alt + click sets a row of 2 to 8 parts, "Build both sides" mirrors, Use + right click goes on with the part you aim at.
+- A saved look for new parts: paint tool, builder's panel or the C menu's paint window. Off by default.
+- Spawn menu sorted anew, with a group for what you used last.
+- Admin settings: the most ships and the most parts a player may have (no limit by default). A map that is full refuses to build with a message.
+
+**On board**
+- Crew rooms work with E: medbay, galley, armoury, bunk (respawn point), cryo.
+- Ship energy: off, sandbox (default: a ship without energy parts has its own power) or strict. Shared with PowerGrid's network. Without energy: red emergency light, doors by hand.
+- Sensors, status screen and holo map: energy, crew, hull breaches, boarders, ships in range.
+- Setting "Engines set the speed" (off by default): thrust against weight.
+- The maintenance hatch is a real way in and out, pod docks have an inside hatch, the boarding tube cuts its own opening and can be shot off. Open hatches show the real other side.
+
+**Fixed**
+- Crashes: big ships changed while others stood in them, many loose ships over hills, fast spins, ships placed into each other, things tied to or jammed in a ship.
+- Flicker of surfaces, room lamps and status lights, also at the joints between parts and on the largest parts from far away. Closed backs and gaps on many parts.
+- People, crates, ragdolls and vehicles keep their place in a flying ship; who stands on a crate stays on it. Ropes and winches work in flight.
+- The physics gun carries ships of any size, with what is welded to them. A ship that is stuck and shakes is stopped and frozen, with a message.
+- Hull breaches are kept through cutting, undoing and joining and open in sloping walls, glass and end walls.
+- "Open ends get a wall" counts at once for ships that are already there. Undo skips what is gone.
+- Standing on a lift in a climbing or sinking ship: the feet stay on the platform. A lift also comes through a shaft piece that is built in upside down.
+- A ship slides out of the far gate instead of standing there at once, and its engine flames end at the horizon; the pilot of a small ship sees where it goes.
+- A long ship flies through a Stargate. It could stop half way and carry the gate off with it.
+- A Stargate on board keeps its ring and chevrons when the ship goes through a gate.
+
 ## 0.4.1
 **Fixed**
 - Docked escape pods are solid: a player stands on them and rides along when the ship moves.

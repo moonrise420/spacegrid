@@ -15,24 +15,71 @@
 -- Nothing is welded between the two: the hull goes exactly where the keel is, so the ship stays one rigid ship.
 
 local KEEL_MAX = 24        -- blocks of a keel at most (few pieces: far below the pair lists' limits on any map)
--- (a ship this small may be held with the physgun as one moving body, as before; on freespace13 one Gate hall of 78
--- pieces never crashed as a moving body, two of 137 did)
-local PHYSGUN_MAX = 80
--- the keel's blocks in hull space: the parts' boxes, put together per cell of a grid that grows until few are left
-function SpaceGrid.KeelBoxes(st)
+-- blocks that make one block together are one: the same outline with fewer blocks (24 corridors side by side were 24, they
+-- are one slab). Along each axis, blocks of the same cross-section that touch or overlap.
+local AXES = { { "x", "y", "z" }, { "y", "x", "z" }, { "z", "x", "y" } }
+local function joinBoxes(list)
+	local floor = math.floor
+	for _ = 1, 4 do
+		local before = #list
+		for _, ax in ipairs(AXES) do
+			local k, u, v = ax[1], ax[2], ax[3]
+			local rows, order = {}, {}
+			for _, bx in ipairs(list) do
+				local a, b = bx[1], bx[2]
+				local key = floor(a[u] * 2 + 0.5) .. "," .. floor(b[u] * 2 + 0.5) .. "," .. floor(a[v] * 2 + 0.5) .. "," .. floor(b[v] * 2 + 0.5)
+				local r = rows[key]
+				if not r then r = {} rows[key] = r order[#order + 1] = r end
+				r[#r + 1] = bx
+			end
+			local out = {}
+			for _, r in ipairs(order) do
+				table.sort(r, function(p, q) return p[1][k] < q[1][k] end)
+				local cur
+				for _, bx in ipairs(r) do
+					if cur and bx[1][k] <= cur[2][k] + 1 then
+						if bx[2][k] > cur[2][k] then cur[2][k] = bx[2][k] end
+					else
+						cur = { Vector(bx[1]), Vector(bx[2]) }
+						out[#out + 1] = cur
+					end
+				end
+			end
+			list = out
+		end
+		if #list == before then break end
+	end
+	return list
+end
+
+-- the keel's blocks in hull space: the parts' boxes, joined where they make one; more than `most` of them (KEEL_MAX) are put
+-- together per cell of a grid that grows until few are left
+function SpaceGrid.KeelBoxes(st, most)
+	most = math.Clamp(most or KEEL_MAX, 1, KEEL_MAX)
+	local kept = st.keelBoxes
+	if not (kept and kept.rev == st.rev and kept.count == st.count) then kept = { rev = st.rev, count = st.count } st.keelBoxes = kept end
+	if kept[most] then return kept[most] end
 	local boxes = {}
 	for _, p in pairs(st.parts) do
 		local def = SpaceGrid.Parts[p.t]
-		local a, b = SpaceGrid.PartBounds(def, p.pos, p.ang)
-		if a then boxes[#boxes + 1] = { a, b } end
+		local own = SpaceGrid.PartBoxes and SpaceGrid.PartBoxes(def, p.pos, p.ang)   -- (a round part: its own boxes, not its whole square)
+		if own then
+			for _, bx in ipairs(own) do boxes[#boxes + 1] = bx end
+		else
+			local a, b = SpaceGrid.PartBounds(def, p.pos, p.ang)
+			if a then boxes[#boxes + 1] = { a, b } end
+		end
 	end
 	local min, max, floor = math.min, math.max, math.floor
-	local cell, out = 256, boxes
-	while #out > KEEL_MAX do
+	local cell, out = 256, joinBoxes(boxes)
+	-- (the grid starts at the ship's lowest corner: from the zero point the two sides of a ship never came into one cell)
+	local ox, oy, oz = math.huge, math.huge, math.huge
+	for _, bx in ipairs(boxes) do ox, oy, oz = min(ox, bx[1].x), min(oy, bx[1].y), min(oz, bx[1].z) end
+	while #out > most do
 		local cells, list = {}, {}
 		for _, bx in ipairs(boxes) do
 			local a, b = bx[1], bx[2]
-			local k = floor((a.x + b.x) / 2 / cell) .. "," .. floor((a.y + b.y) / 2 / cell) .. "," .. floor((a.z + b.z) / 2 / cell)
+			local k = floor(((a.x + b.x) / 2 - ox) / cell) .. "," .. floor(((a.y + b.y) / 2 - oy) / cell) .. "," .. floor(((a.z + b.z) / 2 - oz) / cell)
 			local u = cells[k]
 			if u then
 				u[1] = Vector(min(u[1].x, a.x), min(u[1].y, a.y), min(u[1].z, a.z))
@@ -43,9 +90,10 @@ function SpaceGrid.KeelBoxes(st)
 				list[#list + 1] = u
 			end
 		end
-		out = list
+		out = joinBoxes(list)
 		cell = cell * 2
 	end
+	kept[most] = out
 	return out
 end
 
@@ -63,20 +111,71 @@ end
 
 -- What is welded to the keel (StarCore's core) must not point at a destroyed body when the keel is made anew: those
 -- welds are taken off and made again a tick later (the same as sv_hull.lua's takeWelds / giveWelds for the hull; a weld
--- left on a removed body crashed the game).
+-- left on a removed body crashed the game). The link that
+-- parts a keel from its own hull, and the weld of the automatic core, belong to the ship: whatever takes them off (the
+-- remover tool's R on a ship, constraint.RemoveAll of another addon), they come back at once. Without the link the keel's
+-- blocks met every piece of their own hull - pushed out of its own ship, and thousands of pairs in the physics' list. The
+-- keel is held in the same moment (a frozen one meets nothing) and let go again when the link is there.
+local function relink(c, k, make)
+	if not IsValid(c) then return end
+	c:CallOnRemove("SpaceGrid.Relink", function(e)
+		if e.SGOurs or not IsValid(k) or k:IsMarkedForDeletion() then return end
+		local hull = k.SGHull
+		if not IsValid(hull) or hull:IsMarkedForDeletion() then return end
+		SpaceGrid.KeelHold(k)
+		timer.Simple(0, function()
+			if not IsValid(k) then return end
+			if IsValid(k.SGHull) then make() end
+			SpaceGrid.KeelRelease(k)
+		end)
+	end)
+end
+local function hullLink(k, hull)
+	for _, v in pairs(k.Constraints or {}) do
+		if IsValid(v) and v.Type == "NoCollide" and not v:IsMarkedForDeletion() and (v.Ent1 == hull or v.Ent2 == hull) then return v end
+	end
+end
+SpaceGrid.HullLink = hullLink   -- (for the tests)
+local function linkHull(k, hull)
+	if hullLink(k, hull) then return end   -- (made anew while it was waited for: not twice)
+	-- (one that is about to go is still listed, and the game makes no second one beside it)
+	for _, e in ipairs({ k, hull }) do
+		for key, v in pairs(e.Constraints or {}) do
+			if not IsValid(v) or v.Type == "NoCollide" and (v.Ent1 == k and v.Ent2 == hull or v.Ent1 == hull and v.Ent2 == k) then e.Constraints[key] = nil end
+		end
+	end
+	relink(constraint.NoCollide(k, hull, 0, 0), k, function() linkHull(k, hull) end)
+end
+function SpaceGrid.WeldCore(core, k, force, nocollide)
+	local p = core:GetPhysicsObject()
+	if core.SGRestP and k.SpaceGridKeel and IsValid(p) then   -- (it flew on alone for the tick without its weld: back to its place)
+		local wp, wa = LocalToWorld(core.SGRestP, core.SGRestA, k:GetPos(), k:GetAngles())
+		p:SetPos(wp) p:SetAngles(wa)
+	end
+	local w = constraint.Weld(core, k, 0, 0, force or 0, nocollide ~= false, false)
+	if core.SGAuto and k.SpaceGridKeel then
+		relink(w, k, function() if IsValid(core) and not core:IsMarkedForDeletion() and not constraint.Find(core, k, "Weld", 0, 0) then SpaceGrid.WeldCore(core, k, force, nocollide) end end)
+	end
+	return w
+end
+
 local function keelWelds(k)
 	local list = {}
 	for _, c in ipairs(constraint.FindConstraints(k, "Weld") or {}) do
 		local other, bone = c.Ent2, c.Bone2
 		if other == k then other, bone = c.Ent1, c.Bone1 end
 		if IsValid(other) and other ~= k then
-			list[#list + 1] = { ent = other, bone = bone or 0, force = c.forcelimit or 0, nocollide = c.nocollide == true }
+			local w = { ent = other, bone = bone or 0, force = c.forcelimit or 0, nocollide = c.nocollide == true }
+			-- (the core flies on alone for the tick without its weld, 12 units at full speed: it is put back where it was)
+			if other:GetClass() == "starcore" and not other.SGRestP then w.lp, w.la = WorldToLocal(other:GetPos(), other:GetAngles(), k:GetPos(), k:GetAngles()) end
+			list[#list + 1] = w
 			local old = c.Constraint
 			if IsValid(old) then
 				for _, e in ipairs({ k, other }) do
 					local t = e.Constraints
 					if t then for key, v in pairs(t) do if v == old then t[key] = nil end end end
 				end
+				old.SGOurs = true
 				old:Remove()
 			end
 		end
@@ -118,8 +217,8 @@ end
 local keeled = {}   -- hull -> true: the hulls that follow a keel
 SpaceGrid.Keeled = keeled
 -- Put somewhere new, a step further: SetPos makes the game draw it there at once - a flying ship and all in it were drawn in
--- jumps of a tick (12 units at speed 800) while the player's eyes moved smoothly: everything shook (tests
--- sgshake, sginterp). SetLocalPos leaves the game's smoothing on. A jump (a gate, a paste) stays a jump.
+-- jumps of a tick (12 units at speed 800) while the player's eyes moved smoothly: everything shook.
+-- SetLocalPos leaves the game's smoothing on. A jump (a gate, a paste) stays a jump.
 local function stepTo(e, pos, ang)
 	if IsValid(e:GetParent()) or e:GetPos():DistToSqr(pos) > 512 * 512 then
 		e:SetPos(pos)
@@ -133,10 +232,17 @@ local apartPair      -- (below: the collision pair between a keel and the other 
 -- (an entry of k.SGApart is the pair entity, or true while it is still to be made: IsValid(true) is a Lua error)
 local function isPair(c) return isentity(c) and IsValid(c) end
 
+-- (of a keel that may have only so many blocks, a third is for what is welded on)
+function SpaceGrid.KeelBoxCap(hull)
+	return hull.SGKeelCap and math.max(1, math.floor(hull.SGKeelCap * 2 / 3)) or nil
+end
+
 -- make or remake the keel of a hull for its parts; `state` = how the ship moved before ({ frozen, vel, avel, grav })
 function SpaceGrid.SyncKeel(hull, state, mass)
 	if not IsValid(hull) or not hull.SG then return end
-	local boxes = SpaceGrid.KeelBoxes(hull.SG)
+	-- (fewer blocks while too much lies round a very big ship: sv_crowd.lua)
+	local cap = hull.SGKeelCap
+	local boxes = SpaceGrid.KeelBoxes(hull.SG, SpaceGrid.KeelBoxCap(hull))
 	if #boxes == 0 then return end
 	local k = hull.SGKeel
 	if not IsValid(k) then
@@ -146,6 +252,7 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 		k:SetAngles(hull:GetAngles())
 		k:Spawn()
 		k:Activate()
+		if SpaceGrid.WatchTouch then SpaceGrid.WatchTouch(k) end
 		k.SGHull = hull
 		hull.SGKeel = k
 		hull:DeleteOnRemove(k)
@@ -163,22 +270,25 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 	-- Each thing that stands out of the ship is a block of the keel too, the 12 biggest at most.)
 	local out = SpaceGrid.RiderBlocks(hull, boxes)
 	boxes = table.Copy(boxes)
-	for _, r in ipairs(out) do
+	for i, r in ipairs(out) do
+		if cap and #conv >= cap then break end
 		conv[#conv + 1] = r.points
 		boxes[#boxes + 1] = { r.lo, r.hi }
 	end
 	hull.SGRiderSig, hull.SGMassNow = out.sig, mass
+	-- (StarCore looks at the ship again when its links are back, not before: in the tick without them it took the keel for a
+	-- part that came off and gave it gravity for two seconds - a ship whose legs folded in flight sagged and tumbled)
+	local core = SpaceGrid.CoreOf and SpaceGrid.CoreOf(hull)
+	if IsValid(core) then core.NextScan = CurTime() + 0.5 end
 	local welds = keelWelds(k)
-	k:PhysicsInitMultiConvex(conv, "metal")
+	k.SGBlocks, k.SGBoxes = #conv, boxes   -- (before the body is there: the rule that is asked about it counts them)
+	SpaceGrid.MakeBody(k, conv, math.Clamp(mass or 1000, 1, 50000))
 	k:SetMoveType(MOVETYPE_VPHYSICS)
 	k:SetSolid(SOLID_VPHYSICS)
 	k:EnableCustomCollisions(true)
 	k:SetCustomCollisionCheck(true)
-	k.SGBlocks = #conv
-	k.SGBoxes = boxes
 	local phys = k:GetPhysicsObject()
 	if IsValid(phys) then
-		phys:SetMass(math.Clamp(mass or 1000, 1, 50000))
 		-- (no air drag: on a block as long as a ship the game's drag let a ship sink at a crawl with the helm off -
 		-- keelbig; StarCore switches it off while it flies anyway)
 		phys:EnableDrag(false)
@@ -186,12 +296,16 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 		phys:SetAngles(hull:GetAngles())
 		local frozen = state == nil or state.frozen or SpaceGrid.TooBig(hull)
 		phys:EnableGravity(state == nil or state.grav ~= false)
-		-- (the author's play test: E+R cut a flying 4-hall ship and the game crashed in the physics, in the same place
-		-- as the old big-ship crash.) A new keel body lies right inside its own hull, and the no-collide link between
-		-- the two can only be made a tick later: moving in that tick, the keel's big blocks pushed into hundreds of the
-		-- hull's pieces at once. So a new keel stays frozen until its links are made; then it gets the motion the ship
-		-- had (SpaceGrid.KeelWant can change that, a cut piece takes its old ship's).
+		--
+		--
+		--
+		--
+		--
 		phys:EnableMotion(false)
+		-- (a new body touches everything, also one made for a keel that touched nothing before: let go, it was pushed out of what it
+		-- lies in before the first look. It touches things from the tick on in which it is seen to move, further down)
+		phys:EnableCollisions(false)
+		k.SGColl = false
 		-- (already held - a cut - the motion it had before the hold stays what it gets)
 		if not ((k.SGHolds or 0) > 0 and k.SGWant ~= nil) then
 			k.SGWant = (not frozen) and { vel = state.vel, avel = state.avel } or false
@@ -210,6 +324,7 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 			for _, e in ipairs({ k, hull }) do
 				for key, v in pairs(e.Constraints or {}) do if v == c.Constraint then e.Constraints[key] = nil end end
 			end
+			c.Constraint.SGOurs = true
 			c.Constraint:Remove()
 		end
 	end
@@ -241,7 +356,7 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 	end
 	timer.Simple(0, function()
 		if not (IsValid(k) and IsValid(hull)) then return end
-		constraint.NoCollide(k, hull, 0, 0)
+		linkHull(k, hull)
 		for oh, c in pairs(k.SGApart or {}) do
 			if not IsValid(oh) then k.SGApart[oh] = nil elseif not isPair(c) then k.SGApart[oh] = apartPair(k, oh) or true end
 		end
@@ -255,10 +370,17 @@ function SpaceGrid.SyncKeel(hull, state, mass)
 		for e in pairs(hull.SGRiders or {}) do
 			if IsValid(e) and not isPair(e.SGKeelPair) then e.SGKeelPair = apartPair(k, e) end
 		end
-		SpaceGrid.Riders(hull)   -- (and the frozen things lying in it get their pairs with the new body)
+		if hull.SGJammed then SpaceGrid.PassJammed(hull) end
 		for _, w in ipairs(welds) do
-			if IsValid(w.ent) then constraint.Weld(w.ent, k, w.bone, 0, w.force, w.nocollide, false) end
+			if IsValid(w.ent) and w.lp then
+				local p, wp, wa = w.ent:GetPhysicsObject(), LocalToWorld(w.lp, w.la, k:GetPos(), k:GetAngles())
+				if IsValid(p) then p:SetPos(wp) p:SetAngles(wa) end
+			end
+			if IsValid(w.ent) and w.ent.SGAuto and w.ent:GetClass() == "starcore" then SpaceGrid.WeldCore(w.ent, k, w.force, w.nocollide)
+			elseif IsValid(w.ent) then constraint.Weld(w.ent, k, w.bone, 0, w.force, w.nocollide, false) end
 		end
+		if IsValid(core) then core.NextScan = 0 end
+		SpaceGrid.Riders(hull)   -- (and the frozen things lying in it get their pairs with the new body; after the welds, it may have StarCore look)
 		SpaceGrid.KeelRelease(k)
 	end)
 	keeled[hull] = true
@@ -284,6 +406,8 @@ function SpaceGrid.KeelRelease(k)
 	if not (want and IsValid(phys)) then return end
 	local hull = k.SGHull
 	if IsValid(hull) and SpaceGrid.TooBig(hull) then return end
+	-- (too many blocks for the place it is in: made with fewer first, then let go. sv_crowd.lua)
+	if IsValid(hull) and SpaceGrid.CrowdFit(k, want.vel, want.avel) then return end
 	phys:EnableMotion(true)
 	if want.vel then phys:SetVelocity(want.vel) end
 	if want.avel then phys:AddAngleVelocity(want.avel - phys:GetAngleVelocity()) end
@@ -311,9 +435,13 @@ function SpaceGrid.KeelWant(hull, moving, vel, avel)
 	end
 	local phys = k:GetPhysicsObject()
 	if not IsValid(phys) then return end
+	if moving and not phys:IsMotionEnabled() and SpaceGrid.CrowdFit(k, vel, avel) then return end
 	phys:EnableMotion(moving)
 	if moving then
-		if vel then phys:SetVelocity(vel) end
+		if vel then
+			phys:SetVelocity(vel)
+			k.SGLastV, k.SGLastW = vel, avel or vector_origin   -- (its own speed, not a hit that is taken away again)
+		end
 		phys:Wake()
 	end
 end
@@ -326,8 +454,8 @@ end
 -- (Not StarCore's / GMod's no-collide constraint: StarCore finds a ship by everything constrained to its core, so the
 -- two halves would have counted as one ship with two cores, one of them asleep. A bare collision pair is no constraint.
 -- k.SGApart[otherHull] = that pair, or true while it is still to be made; otherHull.SGApartK[k] = true.)
-apartPair = function(k, oh)
-	local p1, p2 = k:GetPhysicsObject(), oh:GetPhysicsObject()
+apartPair = function(k, oh, body)
+	local p1, p2 = k:GetPhysicsObject(), body or oh:GetPhysicsObject()
 	if not (IsValid(p1) and IsValid(p2)) then return nil end
 	local c = ents.Create("logic_collision_pair")
 	if not IsValid(c) then return nil end
@@ -341,8 +469,9 @@ apartPair = function(k, oh)
 	oh:DeleteOnRemove(c)
 	return c
 end
--- (onlyA: b is not built anew - a ship something was pasted into: holding its keel let its helm lose the ship, and it fell -
--- hunt_pastenear)
+-- (onlyA: b is not built anew - a ship something was pasted into: holding its keel let its helm lose the ship, and it fell)
+--
+SpaceGrid.BodyPair = apartPair   -- (spacegrid_body.lua: a ramp's or a platform's body and its ship's keel)
 function SpaceGrid.KeelApart(a, b, onlyA)
 	local ka, kb = IsValid(a) and a.SGKeel, IsValid(b) and b.SGKeel
 	if not (IsValid(ka) and IsValid(kb)) then return end
@@ -355,9 +484,9 @@ function SpaceGrid.KeelApart(a, b, onlyA)
 	-- The halves of a cut touch keel to keel while they are close (ShouldCollide, below), not keel to the other half's
 	-- hull: a hull is a still body the game is told where it is, every tick. Flying on side by side, a keel that touched
 	-- it hit a wall standing still at the ship's speed: the rear half of a ship cut at 480 bounced back at -454, the front
-	-- half of a falling one was thrown 700 sideways - the moment they touched again (hunt_cutback). Two keels both move:
-	-- side by side, nothing happens; turned into each other, they push like two ships. Only once they are 8 units
-	-- apart (end walls too) do they touch like any two ships. (Not for a paste, onlyA: the two lie in each other.)
+	-- half of a falling one was thrown 700 sideways - the moment they touched again. Two keels both move: side by side,
+	-- nothing happens; turned into each other, they push like two ships. Only once they are 8 units apart (end
+	-- walls too) do they touch like any two ships. (Not for a paste, onlyA: the two lie in each other.)
 	if not onlyA then
 		ka.SGCutMate = ka.SGCutMate or {}; ka.SGCutMate[kb] = true
 		kb.SGCutMate = kb.SGCutMate or {}; kb.SGCutMate[ka] = true
@@ -406,8 +535,8 @@ end
 -- does keel k (its blocks) lie in hull oh's parts? (a little space at the seam does not count)
 -- (exact for a turned keel. It took the straight box round each turned keel block, and a long block grows a lot in it - 68
 -- units for a 1300 block turned 3 degrees: the halves of a ship cut while it turned counted as still inside each other,
--- never touched again, and the front half swung 256 deep through the rear one - hunt_cutback) (box
--- a..b of entity src's frame; boxes: straight boxes in entity oh's frame) does the box reach into one of them?
+-- never touched again, and the front half swung 256 deep through the rear one) (box a..b of entity
+-- src's frame; boxes: straight boxes in entity oh's frame) does the box reach into one of them?
 local function boxInBoxes(src, a0, b0, oh, boxes)
 	local mid = (a0 + b0) / 2
 	local c = oh:WorldToLocal(src:LocalToWorld(mid))
@@ -467,6 +596,88 @@ local function keelNear(k, oh, m)
 	end
 	return false
 end
+-- the boxes round a hull's real pieces, in its own space
+local function pieceBoxes(hull)
+	if hull.SGPieceBoxOf == hull.SGConv then return hull.SGPieceBox or {} end
+	local out = {}
+	for i, pts in ipairs(hull.SGConv or {}) do
+		local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+		for _, p in ipairs(pts) do
+			lo.x, lo.y, lo.z = math.min(lo.x, p.x), math.min(lo.y, p.y), math.min(lo.z, p.z)
+			hi.x, hi.y, hi.z = math.max(hi.x, p.x), math.max(hi.y, p.y), math.max(hi.z, p.z)
+		end
+		out[i] = { lo, hi }
+	end
+	hull.SGPieceBoxOf, hull.SGPieceBox = hull.SGConv, out
+	return out
+end
+local passLinks
+-- do two ships lie deep in each other, piece in piece? (one that stands on the other's deck, or leans on it, does not)
+local DEEP = 24
+local function deepIn(a, b, more)
+	if a.SGPieces and b.SGPieces and a.SGPieces > b.SGPieces then a, b = b, a end
+	local lo, hi = b.SGMins, b.SGMaxs
+	local near, there = {}, pieceBoxes(b)
+	local mid, rad = b:WorldToLocal(a:LocalToWorld((a.SGMins + a.SGMaxs) / 2)), (a.SGMaxs - a.SGMins):Length() / 2
+	for _, q in ipairs(there) do
+		local p, r = q[1], q[2]
+		if mid.x - rad < r.x and mid.x + rad > p.x and mid.y - rad < r.y and mid.y + rad > p.y and mid.z - rad < r.z and mid.z + rad > p.z then near[#near + 1] = q end
+	end
+	if #near == 0 then return false end
+	for _, q in ipairs(shrunk(pieceBoxes(a), DEEP + (more or 0))) do
+		local c, r = b:WorldToLocal(a:LocalToWorld((q[1] + q[2]) / 2)), (q[2] - q[1]):Length() / 2
+		if c.x + r > lo.x and c.x - r < hi.x and c.y + r > lo.y and c.y - r < hi.y and c.z + r > lo.z and c.z - r < hi.z
+			and boxInBoxes(a, q[1], q[2], b, near) then return true end
+	end
+	return false
+end
+SpaceGrid.DeepIn, SpaceGrid.KeelInHull = deepIn, keelInHull   -- (for the tests)
+-- A ship is let go while it is set into another one: the physics shot the two apart, up to 10,000 units in a second and spinning
+-- at a thousand degrees and more, the start of a crash (speedTop). So they pass each other until they are apart.
+-- The ships hull lies deep in:
+local function helmOn(h) local c = h.SGCore return IsValid(c) and c.Helm and c.Helm.on and true or false end
+local function deepShips(hull, late)
+	if late and helmOn(hull) then return {} end
+	local k, out = IsValid(hull) and hull.SGKeel, {}
+	if not (IsValid(k) and hull.SGMins and hull.SGConv) or SpaceGrid.NoApartDeep then return out end
+	local rad, mid = (hull.SGMaxs - hull.SGMins):Length() / 2, hull:LocalToWorld((hull.SGMins + hull.SGMaxs) / 2)
+	local dt = engine.TickInterval() * 2
+	for oh in pairs(keeled) do
+		if IsValid(oh) and oh ~= hull and oh.SGMins and oh.SGConv and IsValid(oh.SGKeel) and not (k.SGApart and k.SGApart[oh] ~= nil) and not (late and helmOn(oh))
+			and not (k.StarCoreDockOn and k.StarCoreDockOn[oh] or oh.StarCoreDockOn and oh.StarCoreDockOn[k])
+			and mid:Distance(oh:LocalToWorld((oh.SGMins + oh.SGMaxs) / 2)) < rad + (oh.SGMaxs - oh.SGMins):Length() / 2
+			-- (two that ram each other are further in each other for a step: that is a hit)
+			and deepIn(hull, oh, (k:GetVelocity() - oh.SGKeel:GetVelocity()):Length() * dt) then
+			out[#out + 1] = oh
+		end
+	end
+	return out
+end
+-- (called while the keel still touches nothing, the tick it is let go in; and when it is pushed as nothing in flight pushes,
+-- speedGuard: two that lay beside each other and slid into each other as they fell - late; not one that is flown: a ship that
+-- rams another one is stopped by it)
+function SpaceGrid.ApartDeep(hull, late)
+	for _, oh in ipairs(deepShips(hull, late)) do
+		local ka, kb = hull.SGKeel, oh.SGKeel
+		ka.SGApart, kb.SGApart = ka.SGApart or {}, kb.SGApart or {}
+		hull.SGApartK, oh.SGApartK = hull.SGApartK or {}, oh.SGApartK or {}
+		ka.SGApart[oh], oh.SGApartK[ka] = true, true
+		if kb.SGApart[hull] == nil then kb.SGApart[hull] = true end
+		hull.SGApartK[kb] = true
+		passLinks(hull, oh)
+	end
+end
+-- (a hull made where another ship is, or let go in one: at once, not a few ticks later as after a cut, where both are held - the
+-- flying keel ran into the new hull, a still body the game never asks about, and the ship stopped dead, 468 -> 2)
+passLinks = function(hull, oh)
+	local ka, kb = hull.SGKeel, oh.SGKeel
+	if kb.SGApart and not isPair(kb.SGApart[hull]) then kb.SGApart[hull] = apartPair(kb, hull) or true end
+	if ka.SGApart and not isPair(ka.SGApart[oh]) then ka.SGApart[oh] = apartPair(ka, oh) or true end
+	-- (and the two keels for a second: the new one is held still, and the game never asks about a still body - the
+	-- flying ship ran into it and stopped dead, 400 -> 2, then went on; by then the keel rule takes over)
+	local c = apartPair(ka, kb)
+	if isPair(c) then timer.Simple(1, function() if isPair(c) then c:Input("EnableCollisions", nil, nil, nil) c:Remove() end end) end
+end
 -- a hull made where another ship is (pasted into it): the two keels do not meet until apart (SpaceGrid.KeelApart)
 function SpaceGrid.KeelApartOverlap(hull)
 	if not (IsValid(hull) and hull.SGMins and IsValid(hull.SGKeel)) then return end
@@ -485,15 +696,7 @@ function SpaceGrid.KeelApartOverlap(hull)
 			local c, d = box(oh)
 			if a.x < d.x and b.x > c.x and a.y < d.y and b.y > c.y and a.z < d.z and b.z > c.z and keelInHull(hull.SGKeel, oh) then
 				SpaceGrid.KeelApart(hull, oh, true)
-				-- (at once, not a few ticks later as after a cut, where both are held: the flying keel ran into the new hull - a hull
-				-- is a still body, the game never asks about it - and the ship stopped dead, 468 -> 2)
-				local ka, kb = hull.SGKeel, oh.SGKeel
-				if kb.SGApart and not isPair(kb.SGApart[hull]) then kb.SGApart[hull] = apartPair(kb, hull) or true end
-				if ka.SGApart and not isPair(ka.SGApart[oh]) then ka.SGApart[oh] = apartPair(ka, oh) or true end
-				-- (and the two keels for a second: the new one is held still, and the game never asks about a still body - the
-				-- flying ship ran into it and stopped dead, 400 -> 2, then went on; by then the keel rule takes over)
-				local c = apartPair(hull.SGKeel, oh.SGKeel)
-				if isPair(c) then timer.Simple(1, function() if isPair(c) then c:Input("EnableCollisions", nil, nil, nil) c:Remove() end end) end
+				passLinks(hull, oh)
 			end
 		end
 	end
@@ -526,7 +729,9 @@ SpaceGrid.KeelEndApart = endApart
 -- (every 0.1 s, not every second: halves cut while the pilot turned met again within the second, and once a half is
 -- 4 units into the other the pair stays until they are apart again - the front swung right through the rear one)
 timer.Create("SpaceGrid.KeelApart", 0.1, 0, function()
-	for hull in pairs(keeled) do endApart(hull) end
+	for hull in pairs(keeled) do
+		endApart(hull)
+	end
 end)
 
 -- What the player welds onto a SpaceGrid ship (an AGP weapon, a drone platform, a crate, a Wire chip) goes with it
@@ -589,9 +794,27 @@ local function enclosed(hull, at)
 	return n >= 5
 end
 local middleIn   -- (below)
+-- What hangs together with e by itself, not by way of the ship (roperide: looked for through the hull, two crates on two
+-- ropes were one thing of two parts and hung there stiff, a single one swung).
+local function tiedTo(e, hull)
+	local list, todo, seen = { e }, { e }, { [e] = true }
+	while #todo > 0 do
+		for _, c in ipairs(constraint.GetTable(table.remove(todo)) or {}) do
+			for i = 1, 4 do
+				local o = c["Ent" .. i]
+				if isentity(o) and IsValid(o) and not seen[o] then
+					seen[o] = true
+					local r = o.SGRiderOf == hull and hull.SGRiders and hull.SGRiders[o]
+					if o ~= hull and o ~= hull.SGKeel and o ~= hull.SGCore and not (r and not r.stow) then list[#list + 1] = o todo[#todo + 1] = o end
+				end
+			end
+		end
+	end
+	return list
+end
 -- everything fixed to e (the ship itself and what is welded to it left out); nil = it is fixed to the map, or is a ship that flies
 local function groupOf(e, hull)
-	local list, tied = {}, constraint.HasConstraints(e) and constraint.GetAllConstrainedEntities(e) or { e }
+	local list, tied = {}, constraint.HasConstraints(e) and tiedTo(e, hull) or { e }
 	for _, o in pairs(tied) do
 		if IsValid(o) and o ~= hull and o ~= hull.SGKeel and o ~= hull.SGCore and not (o.SGRiderOf == hull and not (hull.SGRiders[o] and hull.SGRiders[o].stow)) then
 			if o.SpaceGridHull or o.SpaceGridKeel or o:IsPlayer() or o:IsNPC() or o:CreatedByMap() or o.StarCoreDockOn then return nil end
@@ -603,6 +826,37 @@ local function groupOf(e, hull)
 		end
 	end
 	return list
+end
+-- A Stargate or ramp the ship flies over is no cargo of it (rcstuck: the ring lets ships through, so with a long ship the
+-- gate's middle was in it before the ship travelled - it was stowed like a gate on board, and ship and gate flew off
+-- together). Looked at ten times a second: a gate that was outside, has not moved itself and is in the ship now, was flown over.
+-- One built or put into a ship, or a ship built round it, was never flown over: that is cargo as before.
+local function gateMoved(r, e) return r.at:DistToSqr(e:GetPos()) > 64 end
+local function flownOver(hull, e)
+	local r = (e.IsStargate or e.IsRamp) and hull.SGGatesOut and hull.SGGatesOut[e]
+	return r and not gateMoved(r, e) or false
+end
+function SpaceGrid.GatesOut(hull, list)
+	local k = hull.SGKeel
+	local kp = IsValid(k) and k:GetPhysicsObject()
+	local mn, mx = hull.SGMins, hull.SGMaxs
+	if not (IsValid(kp) and mn) or (k.SGHolds or 0) > 0 then return end
+	local out = hull.SGGatesOut or {}
+	hull.SGGatesOut = out
+	local flies = kp:IsMotionEnabled() and not hull.SGHeldBy
+	for e in pairs(out) do if not IsValid(e) then out[e] = nil end end
+	for _, e in ipairs(list) do
+		if IsValid(e) and not IsValid(e.SGRiderOf) and not IsValid(e:GetParent()) then
+			local r = out[e]
+			if not hull:WorldToLocal(e:WorldSpaceCenter()):WithinAABox(mn, mx) then
+				if r then r.at, r.over = e:GetPos(), nil else out[e] = { at = e:GetPos() } end
+			elseif r and (gateMoved(r, e) or not (r.over or flies)) then
+				out[e] = nil
+			elseif r then
+				r.over = true
+			end
+		end
+	end
 end
 local function stowable(e, hull)
 	if IsValid(e:GetParent()) or e.SpaceGridHull or e.SpaceGridKeel or e.SpaceGridSeat or e.SpaceGridDoor or e.StarCoreDockOn or e == hull.SGCore then return false end
@@ -655,7 +909,7 @@ local function stowSet(hull)
 				-- (one loose thing on a rope from the ship is cargo that swings)
 				local any = list and (#list > 1 or (list[1] and frozen))
 				for _, o in ipairs(any and list or {}) do
-					if not (o == e or stowable(o, hull) or o:GetClass() == "starcore") or not hull:WorldToLocal(o:WorldSpaceCenter()):WithinAABox(mn, mx) then any = false break end
+					if flownOver(hull, o) or not (o == e or stowable(o, hull) or o:GetClass() == "starcore") or not hull:WorldToLocal(o:WorldSpaceCenter()):WithinAABox(mn, mx) then any = false break end
 				end
 				if any and (r or (middleIn(hull, e) and enclosed(hull, e:WorldSpaceCenter()))) then
 					for _, o in ipairs(list) do if not (hull.SGRiders[o] and not hull.SGRiders[o].stow) then set[o] = true end end
@@ -704,11 +958,11 @@ local function nearShips(hull, k, kp)
 	end
 	for oh, c in pairs(near) do if not IsValid(oh) then near[oh] = nil end end
 end
--- A smaller ship flying in this one's hall (test hunt_hangar: let go from its dock in flight it was slower than the
--- carrier, slid back and went through the hall's back wall - its keel meets the real walls, and those are put somewhere new
--- each step). Where its middle crossed a wall of this ship since the last step it is put back; where a corner of its box is
--- beyond a wall, it is pushed in by as much (held by its middle only, its back half stood out of the back wall). Its speed
--- into that wall is taken away - it is pressed against the wall and goes along, as in a real hangar.
+-- A smaller ship flying in this one's hall (let go from its dock in flight it was slower than the carrier, slid
+-- back and went through the hall's back wall - its keel meets the real walls, and those are put somewhere new each step).
+-- Where its middle crossed a wall of this ship since the last step it is put back; where a corner of its box is beyond a
+-- wall, it is pushed in by as much (held by its middle only, its back half stood out of the back wall). Its speed into
+-- that wall is taken away - it is pressed against the wall and goes along, as in a real hangar.
 local function pushShip(hull, kp, oh, ok, okp, d, n)
 	okp:SetPos(okp:GetPos() + d, true)
 	ok:SetPos(ok:GetPos() + d)
@@ -770,8 +1024,8 @@ local function guardInner(hull, k, kp)
 	end
 end
 SpaceGrid.GuardInner = guardInner
--- (or on it: a small ship parked on the roof of a flying carrier stayed where it was parked and was left 8500 units behind -
--- hunt_roofship; citizens and crates ride on the roof already)
+-- (or on it: a small ship parked on the roof of a flying carrier stayed where it was parked and was left 8500 units behind;
+-- citizens and crates ride on the roof already)
 local function onRoof(hull, oh)
 	local mn, mx = hull.SGMins, hull.SGMaxs
 	local c = oh:WorldSpaceCenter()
@@ -868,7 +1122,7 @@ local function builtAboard(e, hull)
 	local c = e.SGBuiltAt
 	if c and c.hull == hull and c.t > CurTime() then return c.ok end
 	local list, ok = {}, true
-	for _, o in pairs(constraint.GetAllConstrainedEntities(e) or {}) do
+	for _, o in ipairs(tiedTo(e, hull)) do
 		if IsValid(o) and o ~= hull and o ~= hull.SGKeel and o.SGRiderOf ~= hull then
 			list[#list + 1] = o
 			local p = o:GetPhysicsObject()
@@ -881,7 +1135,36 @@ local function builtAboard(e, hull)
 	for _, o in ipairs(list) do o.SGBuiltAt = { hull = hull, t = CurTime() + 0.5, ok = ok } end
 	return ok
 end
+-- What is welded to a ship rides frozen with it, put in its place step by step. A frozen thing holds what it is welded to: a ship with
+-- a crate on it did not move in the hand. So while a ship is held its riders move too, touching nothing, still put in their place
+-- in every step.
+local function outOfHand(e)
+	local was, p = e.SGInHand, e:GetPhysicsObject()
+	e.SGInHand = nil
+	if not was or not IsValid(p) then return end
+	p:EnableMotion(false)
+	p:EnableGravity(was.grav)
+	p:EnableCollisions(was.coll)
+end
+local function ridersInHand(hull, held)
+	for e in pairs(hull.SGRiders or {}) do
+		local p = IsValid(e) and not e.SGHeldBy and e:GetPhysicsObject()
+		if IsValid(p) then
+			if held and not e.SGInHand and not p:IsMotionEnabled() then
+				e.SGInHand = { grav = p:IsGravityEnabled(), coll = p:IsCollisionEnabled() }
+				p:EnableCollisions(false)
+				p:EnableGravity(false)
+				p:EnableMotion(true)
+				p:Wake()
+			elseif not held and e.SGInHand then
+				outOfHand(e)
+			end
+		end
+	end
+	hull.SGRidePos = nil   -- (placed again at once)
+end
 local function letGo(e, hull)
+	outOfHand(e)
 	e.StarCoreFollower = nil
 	e.SGRiderOf = nil
 	e:SetNWEntity("SGRider", NULL)
@@ -899,6 +1182,7 @@ local function letGo(e, hull)
 	end
 	e.SGRiderMoved = nil
 end
+SpaceGrid.RiderLetGo = letGo   -- (sv_hull.lua: what is stowed in a ship that is joined to another one)
 function SpaceGrid.Riders(hull)
 	local now = CurTime()
 	hull.SGRiders = hull.SGRiders or {}
@@ -906,6 +1190,16 @@ function SpaceGrid.Riders(hull)
 	local set, changed = riderSet(hull), false
 	local stow = stowSet(hull)
 	stowShips(hull)
+	-- (is the ship still parted from its own keel? whatever took the link off, it comes back)
+	local own = hull.SGKeel
+	if IsValid(own) and (own.SGHolds or 0) == 0 and not hullLink(own, hull) then
+		SpaceGrid.KeelHold(own)
+		timer.Simple(0, function()
+			if not IsValid(own) then return end
+			if IsValid(hull) then linkHull(own, hull) end
+			SpaceGrid.KeelRelease(own)
+		end)
+	end
 	for e, r in pairs(hull.SGRiders) do
 		if r.stow and IsValid(e) and set[e] then   -- (welded on meanwhile)
 			r.stow, changed = nil, true
@@ -949,7 +1243,7 @@ function SpaceGrid.Riders(hull)
 	do
 		local k = hull.SGKeel
 		if IsValid(k) and (k.SGHolds or 0) == 0 and not hull.SGHeldBy and not k.AGPRideWith and not hull.AGPRideWith and not k.StarCoreDockOn then
-			local sig = SpaceGrid.RiderBlocks(hull, SpaceGrid.KeelBoxes(hull.SG)).sig
+			local sig = SpaceGrid.RiderBlocks(hull, SpaceGrid.KeelBoxes(hull.SG, SpaceGrid.KeelBoxCap(hull))).sig
 			if sig ~= (hull.SGRiderSig or "") then
 				if hull.SGRiderNew ~= sig then
 					hull.SGRiderNew, hull.SGRiderNewAt = sig, now + 0.4
@@ -1066,23 +1360,36 @@ local function placeRiders(hull, pos, ang)
 	for e, r in pairs(hull.SGRiders or {}) do
 		if IsValid(e) and not e.SGHeldBy then
 			local p = e:GetPhysicsObject()
-			if IsValid(p) and p:IsMotionEnabled() then
+			if IsValid(p) and p:IsMotionEnabled() and not e.SGInHand then
 				-- (something unfroze it - the destroyed ship's parts are thrown, a player's key: looked at again now)
 				hull.SGRidersAt = 0
 			else
 				-- (a jump or a teleport of the whole ship moves the rider too: not its own move - it is where it should be, or the
 				-- ship is far from where it was.: after a hyperspace jump a welded turret stood the jump's length beside the
 				-- ship.)
-				if movedByCode(e, r) and r.hp and pos:DistToSqr(r.hp) < 512 * 512 and WorldToLocal(e:GetPos(), angle_zero, pos, ang):DistToSqr(r.lp) > 4 then
+				if not e.SGInHand and movedByCode(e, r) and r.hp and pos:DistToSqr(r.hp) < 512 * 512 and WorldToLocal(e:GetPos(), angle_zero, pos, ang):DistToSqr(r.lp) > 4 then
 					r.lp, r.la = WorldToLocal(e:GetPos(), e:GetAngles(), r.hp, r.ha)
 				end
 				local np, na = LocalToWorld(r.lp, r.la, pos, ang)
 				stepTo(e, np, na)
 				if IsValid(p) then p:SetPos(np, true); p:SetAngles(na) end
+				if e.SGInHand and IsValid(p) and p:IsMotionEnabled() then
+					local kp = SpaceGrid.Body(hull)
+					if IsValid(kp) then
+						local w = kp:LocalToWorldVector(kp:GetAngleVelocity())
+						p:SetVelocity(kp:GetVelocity() + (w * (math.pi / 180)):Cross(p:LocalToWorld(p:GetMassCenter()) - kp:LocalToWorld(kp:GetMassCenter())))
+						p:AddAngleVelocity(p:WorldToLocalVector(w) - p:GetAngleVelocity())
+					end
+				end
 				r.wp, r.wa, r.hp, r.ha = np, na, pos, ang
 			end
 		end
 	end
+end
+-- (in the hand: the hull has just moved as the physgun wants it, its riders come to their places on it before anybody sees it -
+-- they stood up to 38 units off, picture by picture. Called by the hull right after the physics step.)
+function SpaceGrid.HeldStep(hull, phys)
+	if hull.SGRiders and next(hull.SGRiders) then placeRiders(hull, phys:GetPos(), phys:GetAngles()) hull.SGRidePos = nil end
 end
 -- What is welded onto a ship is a part of it: the physgun does not pull it round on its weld (a welded railgun "i even
 -- managed to pysgun it upside down + when i hold the weapon the cockpit is rotatting"). Its weld taken off, it is a
@@ -1160,21 +1467,22 @@ local function place(e, phys, pos, ang)
 	stepTo(e, pos, ang)
 	if IsValid(phys) then phys:SetPos(pos, e.SpaceGridHull == true); phys:SetAngles(ang) end
 end
+SpaceGrid.PlaceThing = place
 -- Loose things in a moving ship (cargo, a crate on the deck, a lamp welded to the wall): the hull is a frozen body
 -- that is put somewhere new every tick - it pushes nothing along by itself. So what lies in its box is moved along
 -- by the same step (its own motion stays: it is the motion inside the ship); what leaves the box gets the ship's speed
 -- once. Players: StarCore carries them (sh_walk.lua). Not moved: other ships and their parts, players, NPCs, what is
 -- fixed to something else (a contraption of its own), what is parented.
-local carried = setmetatable({}, { __mode = "k" })   -- entity -> hull that carries it
--- far from where it was last put: a Stargate on board, rings, a transporter took it. That is no way out through a wall (it was put
--- back: no crate came through the gate on board of a flying ship) and it does not get the ship's speed (test rccrates)
+local carried = setmetatable({}, { __mode = "k" })   -- entity -> hull that carries it far from
+-- where it was last put: a Stargate on board, rings, a transporter took it. That is no way out through a wall (it was put back: no
+-- crate came through the gate on board of a flying ship) and it does not get the ship's speed
 local function jumped(e)
 	local p = e:GetPhysicsObject()
 	return e.SGCarryAt and IsValid(p) and p:GetPos():DistToSqr(e.SGCarryAt) > 300 * 300
 end
 local function carryable(e, hull, k)
 	if not IsValid(e) or e == hull or e == k or e:IsPlayer() or e:IsNPC() or IsValid(e:GetParent()) then return false end
-	if e.SpaceGridHull or e.SpaceGridKeel or e.SpaceGridSeat or e.SpaceGridDoor or e.StarCoreDockOn then return false end
+	if e.SpaceGridHull or e.SpaceGridKeel or e.SpaceGridSeat or e.SpaceGridDoor or e.StarCoreDockOn or flownOver(hull, e) then return false end
 	if e:GetClass() == "starcore" and (e == hull.SGCore or e.DockedTo or not builtAboard(e, hull)) then return false end
 	-- (another addon that moves its own things in a flying ship - AGP's resting Replicators hold on to the deck
 	-- themselves - says so with e.SGNoCarry = true; checked as a function too: e:SGNoCarry(hull))
@@ -1207,8 +1515,13 @@ local function unrest(e, hull)
 	-- (one that was parented meanwhile - a Replicator holds on to the hull - is its owner's now: its body left as it is)
 	if not IsValid(p) or IsValid(e:GetParent()) then return end
 	p:EnableMotion(true)
-	local kp = IsValid(r.hull) and SpaceGrid.Body(r.hull)
-	p:SetVelocity(IsValid(kp) and kp:IsMotionEnabled() and kp:GetVelocity() or vector_origin)
+	-- (aboard its speed is the speed inside the ship: none. One that lay where the ship is no more flies on with the ship's)
+	local h = r.hull
+	local flies = IsValid(h) and h.SGSwayV and engine.TickCount() - (h.SGSwayTick or 0) <= 10
+	p:SetVelocity(flies and carried[e] ~= h and h.SGSwayV or vector_origin)
+	-- (the ship stands: drawn at once where it is. From its last two places in flight and this one, long after, the game drew
+	-- it 30 units further on for a moment - it takes the speed it had for the whole time between)
+	if not flies then e:SetPos(p:GetPos()) end
 	p:SetAngleVelocity(vector_origin)
 	p:Wake()
 end
@@ -1231,7 +1544,17 @@ timer.Create("SpaceGrid.Resting", 0.2, 0, function()
 		if not IsValid(e) then resting[e] = nil elseif now - r.tick > 10 then unrest(e) end
 	end
 end)
-hook.Add("EntityTakeDamage", "SpaceGrid.CarryKick", function(e) if carried[e] then kickOK(e) unrest(e) end end)
+hook.Add("EntityTakeDamage", "SpaceGrid.CarryKick", function(e, dmg)
+	local hull = carried[e]
+	if not hull then return end
+	-- (a ragdoll pressed on the deck by the flight itself: the game counts that as a blow - let go for it, it slid 360 units in a
+	-- turn; roperide)
+	if e:IsRagdoll() and dmg:IsDamageType(DMG_CRUSH) then
+		local a, b = dmg:GetInflictor(), dmg:GetAttacker()
+		if a == hull or b == hull or a == e or IsValid(hull) and IsValid(hull.SGKeel) and (a == hull.SGKeel or b == hull.SGKeel) or a:IsWorld() then return end
+	end
+	kickOK(e) unrest(e)
+end)
 hook.Add("PhysgunDrop", "SpaceGrid.CarryKick", function(_, e) kickOK(e) end)
 hook.Add("OnPhysgunPickup", "SpaceGrid.CarryKick", function(_, e) kickOK(e) unrest(e) end)
 hook.Add("GravGunPunt", "SpaceGrid.CarryKick", function(_, e) kickOK(e) end)
@@ -1243,6 +1566,90 @@ function SpaceGrid.CarriedBy(e) return carried[e] end
 -- What has more than one body (scene_aboard: a ragdoll slid out of a flying hall, a buggy was flung away): a ragdoll's
 -- limbs each go along by the same step, a car as a whole (its wheels follow it); slow on the deck, it stays there.
 local function manyBodies(e) return e:GetPhysicsObjectCount() > 1 or (e:IsVehicle() and e:GetClass() ~= "prop_vehicle_prisoner_pod") end
+-- Who stands on a loose thing the ship carries - a crate, a barrel: only the ship's own deck was looked for under their feet,
+-- and in a turn they sank into the crate down to the deck. They keep their height over the thing while they stand on it.
+-- Returns their place in the ship and the thing, or nil: on no such thing (any more), in a jump. (their body
+-- does not touch that thing meanwhile: put on it anew each step it reached into it, and pushed it away from under their feet
+-- as soon as the ship stopped and let go of it.)
+local onTop = setmetatable({}, { __mode = "k" })   -- who -> { on, pair, body, tick }
+SpaceGrid.OnTop = onTop   -- (tests read it)
+local function apartOnTop(e, t, tick)
+	local o, b = onTop[e], e:GetPhysicsObject()
+	if not IsValid(b) then return end
+	if not (o and o.on == t and isPair(o.pair) and IsValid(o.body) and o.body == b) then
+		if o and isPair(o.pair) then o.pair:Input("EnableCollisions", nil, nil, nil) o.pair:Remove() end
+		o = { on = t, pair = apartPair(t, e), body = b }
+		onTop[e] = o
+	end
+	o.tick = tick
+end
+-- As soon as the ship stands still they touch again: the game's own steps do not find a thing their body is set apart from, and
+-- nobody holds them over it any more - they sank through the crate. Who is not quite on top of it is put there first, or their
+-- body pushes the thing away. And for as long as the thing settles: at rest it lay a hair deep in the deck, let go it comes up
+-- into their feet - stuck in it like that they fell through it, or it was squeezed away from under them
+local settleOn = setmetatable({}, { __mode = "k" })   -- who -> { on, tick }
+SpaceGrid.SettleOn = settleOn   -- (tests read it)
+local function putOnTop(e, t, least)
+	local pos = e:GetPos()
+	local tr = util.TraceHull({ start = pos + Vector(0, 0, 16), endpos = pos - Vector(0, 0, 2), mins = e:OBBMins(), maxs = e:OBBMaxs(), ignoreworld = true, filter = function(x) return x == t end })
+	if tr.Hit and not tr.StartSolid and tr.HitPos.z > pos.z + least and tr.HitNormal.z > 0.7 then
+		e:SetPos(Vector(pos.x, pos.y, tr.HitPos.z + 0.1))
+		e:SetGroundEntity(t)
+		if e:GetVelocity().z < 0 then e:SetLocalVelocity(vector_origin) end
+	end
+end
+hook.Add("Tick", "SpaceGrid.OnTop", function()
+	if not next(onTop) and not next(settleOn) then return end
+	local now = engine.TickCount()
+	for e, o in pairs(onTop) do
+		local ok = IsValid(e) and IsValid(o.on)
+		if not ok or now - o.tick > 3 then
+			if ok then
+				putOnTop(e, o.on, -0.05)
+				settleOn[e] = { on = o.on, tick = now }
+			end
+			if isPair(o.pair) then o.pair:Input("EnableCollisions", nil, nil, nil) o.pair:Remove() end
+			onTop[e] = nil
+		end
+	end
+	for e, o in pairs(settleOn) do
+		local p = IsValid(o.on) and o.on:GetPhysicsObject()
+		local gr = IsValid(e) and e:GetGroundEntity()
+		if not IsValid(e) or not IsValid(p) or onTop[e] or IsValid(gr) and gr ~= o.on or now - o.tick > 400 or now - o.tick > 60 and p:IsAsleep() then settleOn[e] = nil
+		else putOnTop(e, o.on, 0) end
+	end
+end)
+local function onThing(e, hull, k, mn, mx, gr, lp, tick, oldPos, oldAng, newPos, newAng)
+	local st = e.SGOnThing
+	if st and (st.hull ~= hull or tick - st.tick > 12 or gr == hull) then st = nil end
+	local t = IsValid(gr) and gr ~= hull and gr or st and st.on
+	e.SGOnThing = nil
+	if not IsValid(t) or carried[t] and carried[t] ~= hull or t:GetSolid() ~= SOLID_VPHYSICS or manyBodies(t) or t:IsPlayerHolding() or e:GetVelocity().z > 60 then return nil end
+	local p = t:GetPhysicsObject()
+	if not IsValid(p) then return nil end
+	-- (the first step of a take-off: the ship has not taken the thing yet, but will in this very step)
+	if not carried[t] then
+		local c = WorldToLocal(p:GetPos(), angle_zero, oldPos, oldAng)
+		if c.x < mn.x or c.x > mx.x or c.y < mn.y or c.y > mx.y or c.z < mn.z or c.z > mx.z + 48 or not carryable(t, hull, k) then return nil end
+	end
+	-- (the thing may have been moved on in this step already)
+	local done = t.SGCarryTick == tick
+	local tp, ta = WorldToLocal(p:GetPos(), p:GetAngles(), done and newPos or oldPos, done and newAng or oldAng)
+	local at = WorldToLocal(lp, angle_zero, tp, ta)
+	local a, b = t:OBBMins(), t:OBBMaxs()
+	local near = LocalToWorld(Vector(math.Clamp(at.x, a.x, b.x), math.Clamp(at.y, a.y, b.y), math.Clamp(at.z, a.z, b.z)), angle_zero, tp, ta)
+	if (near - lp):Length2DSqr() > 14 * 14 then return nil end   -- (walked off it)
+	local z, up = lp.z - tp.z, ta:Up()
+	if not st or st.on ~= t or up:Dot(st.up) < 0.97 or (at.x - st.at.x) ^ 2 + (at.y - st.at.y) ^ 2 > 16 then
+		if gr ~= t then return nil end
+		st = { hull = hull, on = t, z = z, up = up, at = at }
+	end
+	if z > st.z + 6 then return nil end
+	st.tick = tick
+	e.SGOnThing = st
+	apartOnTop(e, t, tick)
+	return Vector(lp.x, lp.y, tp.z + math.max(z, st.z)), t
+end
 -- (its wheels are bodies of their own on springs: held, they were pressed down through the deck and stayed under it, the car
 -- did not drive any more - sgcar; now they keep their places under it)
 local function carWheels(e)
@@ -1269,17 +1676,30 @@ local function carStill(e, w, pos, ang)
 	end
 end
 -- (a car's bodies cannot be put anywhere one by one, only the entity; its wheels come along at once only by a jump of more than
--- about 130 units, by steps they lag and end up to 132 off - measured by test cardbg)
+-- about 130 units, by steps they lag and end up to 132 off - measured)
 local function carPut(e, at, np, na)
 	e:SetPos(np)
 	e:SetAngles(na)
 	carStill(e)
 end
+-- (the game reads how high its wheels sit from their bodies, on every tick, and held those hang back behind the car: drawn, the
+-- wheels jumped up and down in flight. The players are told that it is held and how it stood: cl_aboard.lua draws its wheels
+-- that way - jeepview)
+local function carHeld(e, on)
+	if on and not e:GetNWBool("SGCarHeld") and e:LookupPoseParameter("vehicle_wheel_fl_height") >= 0 then
+		local function h(w) return e:GetPoseParameter("vehicle_wheel_" .. w .. "_height") end
+		e:SetNWVector("SGCarWheels", Vector(h("fl"), h("fr"), h("rl")))
+		e:SetNWFloat("SGCarWheel4", h("rr"))
+	end
+	e:SetNWBool("SGCarHeld", on)
+end
+local settling, showAboard, shown = {}, nil, nil
 -- (held, none of its bodies moves by itself: put into the deck's contact again and again, the physics stopped its wheels
 -- meeting the ship at all, and they stayed under the deck - sgcar)
 local function carFreeze(e, on)
 	if on then
 		if e.SGCarBodies then return end
+		carHeld(e, true)
 		e.SGCarBodies = {}
 		for i = 0, e:GetPhysicsObjectCount() - 1 do
 			local b = e:GetPhysicsObjectNum(i)
@@ -1291,11 +1711,11 @@ local function carFreeze(e, on)
 			if IsValid(b) then b:EnableMotion(true) b:Wake() end
 		end
 		e.SGCarBodies = nil
+		if not settling[e] then carHeld(e, false) end
 	end
 end
 hook.Add("PhysgunPickup", "SpaceGrid.CarFree", function(_, e) if IsValid(e) and e.SGCarBodies then carFreeze(e, false) end end)
 -- (let go: its wheels are put under it, still frozen, then it is free. Off their places they go through the deck)
-local settling = {}
 local function carPlace(e, at, up)
 	local np, na = LocalToWorld(at.lp + Vector(0, 0, up or 1), at.la, at.hull:GetPos(), at.hull:GetAngles())
 	carPut(e, at, np, na)
@@ -1313,31 +1733,105 @@ end
 hook.Add("Tick", "SpaceGrid.CarSettle", function()
 	for e, st in pairs(settling) do
 		if not IsValid(e) then settling[e] = nil
-		elseif st.at.held or e:IsPlayerHolding() or not IsValid(st.at.hull) then settling[e] = nil if not st.at.held then carFreeze(e, false) end
+		elseif st.at.held or e:IsPlayerHolding() or not IsValid(st.at.hull) then
+			settling[e] = nil
+			if not st.at.held then
+				carFreeze(e, false)
+				carHeld(e, false)
+			end
 		else
 			st.n = st.n + 1
 			e.SGCarJump = engine.TickCount()   -- (tests read it)
-			carPlace(e, st.at, st.n == 2 and 160 or 1)   -- (up and back: its wheels under it again)
-			if st.n >= 6 then
-				settling[e] = nil
+			if st.n <= 6 then carPlace(e, st.at, st.n == 2 and 160 or 1) end   -- (up and back: its wheels under it again)
+			if st.n == 6 then
 				carFreeze(e, false)
 				carPlace(e, st.at)
+			end
+			-- (nobody sees the way up and back, nor how it dips into its springs after it: it is drawn on its place until it stands
+			-- there again. Driven or pushed away before, it is drawn where it is - jeepview)
+			local lp, la = WorldToLocal(e:GetPos(), e:GetAngles(), st.at.hull:GetPos(), st.at.hull:GetAngles())
+			local gone = lp - st.at.lp
+			if st.n > 6 and (gone:LengthSqr() > 14 * 14 or e.GetDriver and IsValid(e:GetDriver()) and (gone:Length2DSqr() > 3 * 3 or math.abs(e:GetThrottle()) > 0.05)) then st.off = true end
+			if st.off then carHeld(e, false) end
+			if st.off then showAboard(e, st.at.hull, lp, la) else showAboard(e, st.at.hull, st.at.lp, st.at.la) end
+			if st.n >= (st.off and 30 or 100) then
+				carHeld(e, false)
+				settling[e] = nil
+				shown[e] = nil
+				e:SetNWEntity("SGAboard", NULL)
 			end
 		end
 	end
 end)
 -- (sv_hull.lua: a car moved out of a new wall. Moved while free, its wheels stayed in the wall and pulled the jeep back in
 -- at 2442 - so it goes frozen and is let go the way a landed ship lets go of its cars, up and back with its wheels under
--- it. A car held on a moving ship is frozen anyway: it keeps its new spot. hunt_buildveh)
-function SpaceGrid.CarMoveTo(e, pos, hull)
+-- it. A car held on a moving ship is frozen anyway: it keeps its new spot.)
+function SpaceGrid.CarMoveTo(e, pos, hull, ang)
 	local held = e.SGCarBodies ~= nil
 	carFreeze(e, true)
 	e:SetPos(pos)
+	if ang then e:SetAngles(ang) end
 	carStill(e)
 	if held or not IsValid(hull) then e.SGCarAt = nil return end
 	local lp, la = WorldToLocal(pos, e:GetAngles(), hull:GetPos(), hull:GetAngles())
 	e.SGCarAt = { hull = hull, lp = lp, la = la, tick = engine.TickCount() }
 	settling[e] = { at = e.SGCarAt, n = 0 }
+end
+-- a ragdoll that lies on the deck keeps its place there: { hull, tick, from, held, at = { { lp, la } } }.
+-- (sgshake: in a turn it slid over the deck at 40 units a second, as crates did before they were held)
+local function touched(e)
+	local lo, hi = e:WorldSpaceAABB()
+	lo, hi = lo - Vector(6, 6, 6), hi + Vector(6, 6, 6)
+	for _, ply in ipairs(player.GetAll()) do
+		if ply:Alive() and not ply:InVehicle() and ply:GetMoveType() ~= MOVETYPE_NOCLIP then
+			local a, b = ply:WorldSpaceAABB()
+			if a.x < hi.x and b.x > lo.x and a.y < hi.y and b.y > lo.y and a.z < hi.z and b.z > lo.z then return true end
+		end
+	end
+	return false
+end
+local function lies(e, hull, oldPos, oldAng, free)
+	local tick, n = engine.TickCount(), e:GetPhysicsObjectCount()
+	local st = e.SGLies
+	if free or touched(e) then e.SGLies = nil return end
+	local p0 = e:GetPhysicsObject()
+	local mid = p0:LocalToWorld(p0:GetMassCenter())
+	local at, far, high = {}, 0, 0
+	for i = 0, n - 1 do
+		local p = e:GetPhysicsObjectNum(i)
+		if not IsValid(p) then e.SGLies = nil return end
+		local lp, la = WorldToLocal(p:GetPos(), p:GetAngles(), oldPos, oldAng)
+		at[i] = { lp, la }
+		if st and st.at[i] then
+			far = math.max(far, st.at[i][1]:DistToSqr(lp))
+			high = math.max(high, math.abs(st.at[i][1].z - lp.z))
+		end
+	end
+	if st and st.held and st.hull == hull and tick - st.tick <= 10 and far < 20 * 20 then st.tick = tick return st end
+	local deck = util.TraceLine({ start = mid, endpos = mid - oldAng:Up() * 24, ignoreworld = true, filter = function(x) return x == hull end }).Hit
+	if not deck then e.SGLies = nil return end
+	-- (the ship just starts and it lay there: held at once)
+	if not st or st.hull ~= hull or tick - st.tick > 10 then
+		local fast = 0
+		for i = 0, n - 1 do fast = math.max(fast, e:GetPhysicsObjectNum(i):GetVelocity():LengthSqr()) end
+		-- (it does lie: most limbs right on the deck. One spawned a little above it still falls)
+		local on = 0
+		if fast < 15 * 15 then
+			for i = 0, n - 1 do
+				local p = e:GetPhysicsObjectNum(i)
+				local c = p:LocalToWorld(p:GetMassCenter())
+				if util.TraceLine({ start = c, endpos = c - oldAng:Up() * 9, ignoreworld = true, filter = function(x) return x == hull end }).Hit then on = on + 1 end
+			end
+		end
+		e.SGLies = { hull = hull, tick = tick, from = tick, at = at, held = on > n * 0.5 }
+		return e.SGLies.held and e.SGLies or nil
+	end
+	-- (its limbs tremble in flight, up to 280 units a second: not their speed counts, but where they are a while later - as
+	-- high above the deck as before, and the whole of it not far from there)
+	st.tick = tick
+	if tick - st.from < 26 then return end
+	if high < 5 and far < 45 * 45 then st.at, st.held = at, true return st end
+	st.at, st.from = at, tick
 end
 local function carryMany(e, hull, oldPos, oldAng, newPos, newAng, free)
 	local function step(p, set)
@@ -1354,7 +1848,7 @@ local function carryMany(e, hull, oldPos, oldAng, newPos, newAng, free)
 	if e:IsVehicle() then
 		free = e:IsPlayerHolding()   -- (its wheels on the deck count as hits)
 		-- (a car put somewhere new each step loses the ground under its wheels and sank through the deck: while the ship
-		-- moves its brake is on, it keeps its spot on the deck - test sgcar)
+		-- moves its brake is on, it keeps its spot on the deck)
 		local p, tick = e:GetPhysicsObject(), engine.TickCount()
 		local d = e.GetDriver and e:GetDriver()
 		if IsValid(d) and newPos:DistToSqr(oldPos) < 0.25 then carFree(e) return end   -- (driven while the ship only hovers)
@@ -1422,33 +1916,42 @@ local function carryMany(e, hull, oldPos, oldAng, newPos, newAng, free)
 			end
 		end
 	end
+	local st = e:IsRagdoll() and lies(e, hull, oldPos, oldAng, free)
 	for i = 0, e:GetPhysicsObjectCount() - 1 do
 		local p = e:GetPhysicsObjectNum(i)
-		if IsValid(p) then step(p, function(np, na) p:SetPos(np, true) p:SetAngles(na) end) end
+		if IsValid(p) and st then
+			local np, na = LocalToWorld(st.at[i][1], st.at[i][2], newPos, newAng)
+			p:SetPos(np, true) p:SetAngles(na) p:SetVelocity(vector_origin) p:SetAngleVelocity(vector_origin)
+		elseif IsValid(p) then step(p, function(np, na) p:SetPos(np, true) p:SetAngles(na) end) end
 	end
 end
 -- who is drawn by the client on its place in the ship (cl_aboard.lua: an NPC thinks ten times a second, the game draws it in
 -- steps of that while its ship turns or climbs - sgshake)
-local shown = setmetatable({}, { __mode = "k" })
-local function showAboard(e, hull, lp, la)
+shown = setmetatable({}, { __mode = "k" })
+function showAboard(e, hull, lp, la)
 	local st = shown[e]
 	if not st or st.hull ~= hull then
 		-- (whoever dies in a flying ship leaves a body on the server, that goes along; the game's own lies in the world and went
-		-- backwards out through the hull - hunt_fight)
+		-- backwards out through the hull)
 		if e:IsNPC() and not e:GetShouldServerRagdoll() then e.SGCorpse = true e:SetShouldServerRagdoll(true) end
 		st = { hull = hull }
 		shown[e] = st
 		e:SetNWEntity("SGAboard", hull)
+		if e:IsNPC() then SpaceGrid.NoLean(e) end
 	end
 	-- (its place in the ship is sent by itself: the game's message may have it a step behind its ship)
 	if not st.lp or st.lp:DistToSqr(lp) > 0.04 then st.lp = lp e:SetNWVector("SGAboardAt", lp) end
 	if not st.la or math.abs(math.AngleDifference(st.la.p, la.p)) + math.abs(math.AngleDifference(st.la.y, la.y)) + math.abs(math.AngleDifference(st.la.r, la.r)) > 0.5 then st.la = la e:SetNWAngle("SGAboardAng", la) end
 	st.tick = engine.TickCount()
+	e.SGShownIn = hull
 end
 timer.Create("SpaceGrid.Aboard", 0.25, 0, function()
 	local now = engine.TickCount()
 	for e, st in pairs(shown) do
 		if not IsValid(e) then shown[e] = nil
+		elseif now - st.tick > 10 and e.SGCarAt and e.SGCarAt.held then
+			carFree(e)   -- (it stays shown on its place until it stands again)
+			if not settling[e] then shown[e] = nil e:SetNWEntity("SGAboard", NULL) end
 		elseif now - st.tick > 10 then
 			shown[e] = nil
 			e:SetNWEntity("SGAboard", NULL)
@@ -1540,6 +2043,89 @@ hook.Add("PlayerDeath", "SpaceGrid.Corpse", function(ply)
 	if #corpses > 8 then SafeRemoveEntity(table.remove(corpses, 1)) end
 	SafeRemoveEntityDelayed(rag, 45)
 end)
+-- What hangs in the ship on ropes, elastics or winches and on nothing else (seen in the film of sgthrough1: a crate on a rope
+-- hung sideways or above its hook in flight). StarCore counts all that is tied to a ship as a part of it: no gravity, pushed
+-- along at the ship's speed. Right for a ship of props, not for what dangles in one: it is no part while it is carried. The
+-- rope itself stays the game's (a rope reckoned here looked the same, roperide against ropegame).
+local SOFT = { Rope = true, Elastic = true, Winch = true }
+local ropes = setmetatable({}, { __mode = "k" })   -- entity -> { hull, t, list = { { a, b, len, motor } } }
+-- (a winch's motor keeps the length it is wound to: the constraint itself still tells the one it was made with, and a crate on
+-- the deck was held there against the pull)
+local function motorOf(c)
+	for _, m in ipairs(ents.FindByClass("gmod_winch_controller")) do if m.constraint == c then return m end end
+end
+local function ropesOf(e, hull)
+	local r = ropes[e]
+	if r and r.hull == hull and r.t > CurTime() then return r.list end
+	if not constraint.HasConstraints(e) then return end
+	local list, only = {}, true
+	for _, c in ipairs(constraint.GetTable(e) or {}) do
+		local first = c.Ent1 == e
+		local o = first and c.Ent2 or c.Ent1
+		if IsValid(o) and o ~= e and (o == hull or o == hull.SGKeel or o.SGRiderOf == hull) and c.Type ~= "NoCollide" then
+			if SOFT[c.Type] and IsValid(c.Constraint) and c.LPos1 and c.LPos2 then
+				local b = first and c.LPos2 or c.LPos1
+				local len = c.Type == "Rope" and (c.length or 0) + (c.addlength or 0) or tonumber(c.Constraint:GetInternalVariable("length")) or 0
+				list[#list + 1] = { a = first and c.LPos1 or c.LPos2, b = o == hull and b or hull:WorldToLocal(o:LocalToWorld(b)), len = len, motor = c.Type == "Winch" and motorOf(c.Constraint) or nil }
+			else
+				only = false
+			end
+		end
+	end
+	list = only and list[1] and list or nil
+	ropes[e] = { hull = hull, t = CurTime() + 0.5, list = list }
+	return list
+end
+-- (a winch on it runs: what lies at rest on the deck has to be free for it)
+local function winding(e, hull)
+	for _, w in ipairs(ropesOf(e, hull) or {}) do
+		if IsValid(w.motor) and (w.motor.direction or 0) ~= 0 then return true end
+	end
+	return false
+end
+local SWAY = 0.25   -- (of what a rope in a car would show) The
+-- ship has just stopped: what it carried is looked after for three more seconds. Pressed into the deck by a hard stop, the
+-- physics pushes a thing out again - and now and then out through the deck: 1 run in 13 a crate of a stack was gone, the look
+-- below was only there in steps in which the ship moves. Such a thing is put back to where its middle last was free, on top of
+-- the deck.
+local STAND = 200   -- (ticks)
+local function standGuard(hull)
+	local pos, ang, tick = hull:GetPos(), hull:GetAngles(), engine.TickCount()
+	local up = ang:Up()
+	local function own(x) return x == hull end
+	for e, h in pairs(carried) do
+		local p = h == hull and IsValid(e) and not resting[e] and not IsValid(e:GetParent()) and not manyBodies(e) and e:GetPhysicsObject()
+		if p and IsValid(p) and p:IsMotionEnabled() then
+			local mid, wc = p:LocalToWorld(p:GetMassCenter()), e:WorldSpaceCenter()
+			local good = e.SGCarryGood
+			-- (taken or thrown by somebody, or not looked at for a while: where it is now counts)
+			if e:IsPlayerHolding() or (e.SGKickOK or 0) >= CurTime() or tick - (e.SGCarrySeen or 0) > 15 then good = nil end
+			local out = good and not p:IsAsleep() and (util.TraceLine({ start = (LocalToWorld(good.mid, angle_zero, pos, ang)), endpos = mid, ignoreworld = true, filter = own }).Hit)
+			if out then
+				local at, half = LocalToWorld(good.pos, angle_zero, pos, ang), (e:OBBMaxs() - e:OBBMins()) * 0.5
+				local a = p:GetAngles()
+				local reach = math.abs(a:Forward():Dot(up)) * half.x + math.abs(a:Right():Dot(up)) * half.y + math.abs(a:Up():Dot(up)) * half.z + 1
+				local from = LocalToWorld(good.mid, angle_zero, pos, ang)
+				local tr = util.TraceLine({ start = from, endpos = from - up * reach, ignoreworld = true, filter = own })
+				if tr.Hit and not tr.StartSolid then
+					local lift = reach * (1 - tr.Fraction)
+					local top = util.TraceLine({ start = from, endpos = from + up * (lift + reach), ignoreworld = true, filter = own })
+					if not top.Hit then at = at + up * lift end
+				end
+				p:SetPos(at, true)
+				p:SetVelocity(vector_origin)
+				p:SetAngleVelocity(vector_origin)
+				e:SetPos(at)
+				hull.SGStandBack = (hull.SGStandBack or 0) + 1   -- (tests read it)
+				hull.SGStandTill = tick + STAND
+			elseif not util.TraceLine({ start = mid, endpos = mid + Vector(0, 0, 0.1), ignoreworld = true, filter = own }).StartSolid then
+				e.SGCarryGood = { pos = (WorldToLocal(p:GetPos(), angle_zero, pos, ang)), mid = (WorldToLocal(mid, angle_zero, pos, ang)), wc = (WorldToLocal(wc, angle_zero, pos, ang)) }
+				e.SGCarryAt, e.SGCarryHull = p:GetPos(), pos
+			end
+			e.SGCarrySeen = tick
+		end
+	end
+end
 local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 	local mn, mx = hull.SGMins, hull.SGMaxs
 	if not mn then return end
@@ -1549,6 +2135,8 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 	local tick = engine.TickCount()
 	for e, h in pairs(carried) do
 		if resting[e] then continue end
+		-- (moved while the ship stood - carried by a player into the next room -: the old spot says nothing, it is not put back there)
+		if h == hull and IsValid(e) and tick - (e.SGCarrySeen or 0) > 15 then e.SGCarryAt, e.SGCarryGood = nil, nil end
 		-- (only while the hull still stands where this code last put it: moved by anything else - a paste, the
 		-- physgun, a jump - the old spot means nothing)
 		if h == hull and IsValid(e) and not IsValid(e:GetParent()) and e.SGCarryAt and e.SGCarryHull and oldPos:DistToSqr(e.SGCarryHull) < 0.01 and not jumped(e) then
@@ -1594,9 +2182,37 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 	local gs = g:Length() * engine.TickInterval()
 	local fix = WorldToLocal(-g:GetNormalized(), angle_zero, vector_origin, newAng) - Vector(0, 0, 1)   -- (ship space)
 	local tilted = fix:LengthSqr() > 1e-6
+	-- (how much faster the ship got since its last step, in the ship: what hangs on a rope sways by it)
+	local sway
+	if vship and hull.SGSwayV and hull.SGSwayTick and tick - hull.SGSwayTick <= 3 then
+		sway = WorldToLocal(vship - hull.SGSwayV, angle_zero, vector_origin, newAng) * SWAY
+		-- (at most what lets it hang 25 degrees aslant: in a tight circle a crate hung 55 degrees out)
+		local most = 0.45 * physenv.GetGravity():Length() * engine.TickInterval()
+		if sway:Length() > most then sway = sway * (most / sway:Length()) end
+	end
+	hull.SGSwayV, hull.SGSwayTick = vship, tick
 	local inside = {}
 	local innerOf = innerShips(hull)
-	for _, e in ipairs(ents.FindInBox(lo, hi)) do
+	local near = ents.FindInBox(lo, hi)
+	-- (who stands on a crate on the roof is over the ship's own box: not found, they stayed behind)
+	do
+		local up = oldAng:Up() * 60
+		local tl, th = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+		for i = 0, 3 do
+			local c = LocalToWorld(Vector(bit.band(i, 1) > 0 and mx.x or mn.x, bit.band(i, 2) > 0 and mx.y or mn.y, mx.z), angle_zero, oldPos, oldAng)
+			for _, w in ipairs({ c, c + up }) do
+				tl = Vector(math.min(tl.x, w.x), math.min(tl.y, w.y), math.min(tl.z, w.z))
+				th = Vector(math.max(th.x, w.x), math.max(th.y, w.y), math.max(th.z, w.z))
+			end
+		end
+		for _, e in ipairs(ents.FindInBox(tl, th)) do
+			if e:IsNPC() then
+				local on = e:GetGroundEntity()
+				if (e.SGOnThing or IsValid(on) and on ~= hull) and not table.HasValue(near, e) then near[#near + 1] = e end
+			end
+		end
+	end
+	for _, e in ipairs(near) do
 		if e:IsNPC() and not IsValid(e:GetParent()) and (e:GetMoveType() == MOVETYPE_VPHYSICS or e:GetMoveType() == MOVETYPE_FLY) then
 			-- (one that flies in the hall: by its body, nothing holds it to the deck)
 			local c = e.SGFliesIn
@@ -1673,6 +2289,9 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 			local held = ab and ab.hull ~= hull and IsValid(ab.hull) and ((k.SGApart and k.SGApart[ab.hull] ~= nil) or (IsValid(ab.hull.SGKeel) and ab.hull.SGKeel.SGApart and ab.hull.SGKeel.SGApart[hull] ~= nil)) and middleIn(ab.hull, e)
 			local on = (gr == hull or inner or under) and not held and not (ab and ab.hull ~= hull and (ab.ride or 0) > CurTime()) or (ab and ab.hull == hull and (tick - ab.tick < 40 or (ab.ride or 0) > CurTime()))
 			local lp, la = WorldToLocal(e:GetPos(), e:GetAngles(), oldPos, oldAng)
+			local flp, thing
+			if not held and not inner and not under then flp, thing = onThing(e, hull, k, mn, mx, gr, lp, tick, oldPos, oldAng, newPos, newAng) end
+			if thing then lp, on = flp, true end
 			-- (one that dies here - in a jump, off its feet - stays where it fell until its body takes its place; it stood still
 			-- in the air while the ship flew on, a fast headcrab) (and one that came in
 			-- the air - beamed aboard by a transporter, 30 units over the deck: carried only once it stood on the deck, it fell
@@ -1684,9 +2303,13 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 			if not on and not (ab and ab.hull ~= hull and IsValid(ab.hull) and tick - ab.tick < 40 and middleIn(ab.hull, e)) and lp.x > mn.x and lp.x < mx.x and lp.y > mn.y and lp.y < mx.y and lp.z > mn.z and lp.z < mx.z
 				and not (innerOf and inInner(innerOf, e)) and not (hull.SGStowShips and (function() for oh in pairs(hull.SGStowShips) do if IsValid(oh) and middleIn(oh, e) then return true end end end)())
 				and enclosed(hull, e:WorldSpaceCenter()) then on = true end
-			if on and lp.x > mn.x and lp.x < mx.x and lp.y > mn.y and lp.y < mx.y and lp.z > mn.z - 30 and lp.z < mx.z + 24 then   -- (on its roof too)
-				local tr = util.TraceLine({ start = LocalToWorld(lp + Vector(0, 0, 40), angle_zero, oldPos, oldAng), endpos = LocalToWorld(lp - Vector(0, 0, 12), angle_zero, oldPos, oldAng), ignoreworld = true, filter = function(x) return x == hull or x == inner or x == under end })
-				if tr.Hit and not tr.StartSolid then
+			if on and lp.x > mn.x and lp.x < mx.x and lp.y > mn.y and lp.y < mx.y and lp.z > mn.z - 30 and lp.z < mx.z + (thing and 120 or 24) then   -- (on its roof too)
+				local tr = not thing and util.TraceLine({ start = LocalToWorld(lp + Vector(0, 0, 40), angle_zero, oldPos, oldAng), endpos = LocalToWorld(lp - Vector(0, 0, 12), angle_zero, oldPos, oldAng), ignoreworld = true, filter = function(x) return x == hull or x == inner or x == under end })
+				if thing then
+					e:SetGroundEntity(thing)
+					if e:GetVelocity().z < 0 then e:SetLocalVelocity(vector_origin) end
+					e.SGAboard = { hull = hull, tick = tick, ride = ab and ab.hull == hull and ab.ride or nil }
+				elseif tr.Hit and not tr.StartSolid then
 					local fz = WorldToLocal(tr.HitPos, angle_zero, oldPos, oldAng).z
 					if lp.z < fz + 0.5 then lp = Vector(lp.x, lp.y, fz + 0.5) end
 					e:SetGroundEntity(inner or under or hull)
@@ -1701,7 +2324,7 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 			end
 		elseif (e:GetMoveType() == MOVETYPE_FLY or e:GetMoveType() == MOVETYPE_FLYGRAVITY) and not e:IsPlayer() and not IsValid(e:GetParent()) and not e.SGNoCarry then
 			-- (a rocket, a bolt: it flies by itself. Where a wall of the moving ship came over it since the last step it is put before
-			-- that wall, to meet it - a rocket went through the deck of a climbing ship, hunt_shots)
+			-- that wall, to meet it - a rocket went through the deck of a climbing ship)
 			local w = e:GetPos()
 			local l = WorldToLocal(w, angle_zero, newPos, newAng)
 			local f = e.SGShotAt
@@ -1717,11 +2340,11 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				end
 			end
 			e.SGShotAt = { hull = hull, l = l, tick = tick }
-		-- (Replicator chat's H 12: a bug at rest parented itself to the hull as the ship started; set on its world spot as if
-		-- that were in the ship, it went out of the world. Parented, it is not ours to place.)
+		-- (H 12: a bug at rest parented itself to the hull as the ship started; set on its world spot as if that were in the
+		-- ship, it went out of the world. Parented, it is not ours to place.)
 		elseif resting[e] and resting[e].hull == hull and IsValid(e:GetParent()) then
 			unrest(e)
-		elseif resting[e] and resting[e].hull == hull and (e.SGKickOK or 0) < CurTime() and not e:IsPlayerHolding() and not ((tick + e:EntIndex()) % 8 == 0 and (someoneNear(e) or (constraint.HasConstraints(e) and not carryable(e, hull, k)))) then
+		elseif resting[e] and resting[e].hull == hull and (e.SGKickOK or 0) < CurTime() and not e:IsPlayerHolding() and not ((tick + e:EntIndex()) % 8 == 0 and (someoneNear(e) or (constraint.HasConstraints(e) and (not carryable(e, hull, k) or winding(e, hull))))) then
 			local r, p = resting[e], e:GetPhysicsObject()
 			if IsValid(p) then
 				r.tick = tick
@@ -1730,11 +2353,11 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				stepTo(e, np, na)
 				p:SetPos(np, true)
 				p:SetAngles(na)
-				e.SGCarryAt, e.SGCarryTick, e.SGCarryHull = np, tick, newPos
+				e.SGCarryAt, e.SGCarryTick, e.SGCarryHull, e.SGCarrySeen = np, tick, newPos, tick
 			end
 		-- (nor one at rest on another ship it still lies in: that ship holds it - a copy pasted into a flying ship woke the
-		-- flying ship's resting crate as the copy was let go, and the crate sank through the flying deck with the falling copy;
-		-- hunt_pastecrew. A crate in a piece cut off is no more in the old hull's parts: the piece takes it)
+		-- flying ship's resting crate as the copy was let go, and the crate sank through the flying deck with the falling copy.
+		-- A crate in a piece cut off is no more in the old hull's parts: the piece takes it)
 		elseif carryable(e, hull, k) and not (innerOf and inInner(innerOf, e)) and not (resting[e] and resting[e].hull ~= hull and IsValid(resting[e].hull) and middleIn(resting[e].hull, e)) then
 			-- (where its body is: a sleeping thing's entity keeps the place from before the last step until it wakes -
 			-- read from there, it was put back by the ship's whole step each time and thrown at the walls)
@@ -1758,9 +2381,14 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 					e.SGCarryPair, e.SGCarryPairOf = apartPair(k, e), kp
 				end
 				if manyBodies(e) then
-					if e:IsVehicle() then showAboard(e, hull, e.SGCarAt and e.SGCarAt.lp or lp, e.SGCarAt and e.SGCarAt.la or la) end
 					carryMany(e, hull, oldPos, oldAng, newPos, newAng, (e.SGKickOK or 0) >= CurTime() or e:IsPlayerHolding())
-					e.SGCarryAt = nil
+					-- (held: on its spot. Driven while the ship hovers: where it is, it was drawn on the spot it had left)
+					if e:IsVehicle() and not settling[e] then
+						local at = e.SGCarAt
+						if not (at and at.held) then at = nil end
+						showAboard(e, hull, at and at.lp or lp, at and at.la or la)
+					end
+					e.SGCarryAt, e.SGCarrySeen = nil, tick
 					continue
 				end
 				local np, na = LocalToWorld(lp, la, newPos, newAng)
@@ -1786,7 +2414,36 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				-- crate is held by its weight on a real deck. Parked ships are not carried: there the game's own physics.
 				local held
 				local topple = false
-				if lv:LengthSqr() < 200 * 200 and not free then
+				local rope, taut, over = ropesOf(e, hull), false, 0
+				if rope then
+					if not e.StarCoreFollower then
+						e.StarCoreFollower, e.SGDangles = true, true
+						if IsValid(hull.SGCore) and hull.SGCore.PhysParts then table.RemoveByValue(hull.SGCore.PhysParts, e) end
+						p:EnableGravity(true)
+						if StarCore and StarCore.HelmDrag then StarCore.HelmDrag(e, p, false) end
+						lv = Vector(0, 0, 0)
+					end
+					for _, w in ipairs(rope) do
+						local len = IsValid(w.motor) and w.motor.current_length or w.len
+						local more = LocalToWorld(w.a, angle_zero, np, na):Distance(LocalToWorld(w.b, angle_zero, newPos, newAng)) - len
+						if more > -0.5 then taut = true end
+						over = math.max(over, IsValid(w.motor) and (w.motor.direction or 0) < 0 and 100 or more)
+					end
+					-- (let down onto the deck its rope is still just tight, but the deck bears it: it lies there. Taken for hanging it
+					-- had no grip, slid to the wall of a turning ship and up it, winchrest)
+					if taut and over < 4 then
+						local up, half = oldAng:Up(), (e:OBBMaxs() - e:OBBMins()) * 0.5
+						local ang = p:GetAngles()
+						local reach = math.abs(ang:Forward():Dot(up)) * half.x + math.abs(ang:Right():Dot(up)) * half.y + math.abs(ang:Up():Dot(up)) * half.z + 2
+						local c = p:LocalToWorld(e:OBBCenter())
+						local tr = util.TraceLine({ start = c, endpos = c - up * reach, ignoreworld = true, filter = function(x) return x == hull end })
+						if tr.Hit and not tr.StartSolid then taut = false end
+					end
+					if taut and sway then lv = lv - sway end
+				elseif e.SGDangles then
+					e.SGDangles, e.StarCoreFollower = nil, nil   -- (cut off, or tied on in another way)
+				end
+				if lv:LengthSqr() < 200 * 200 and not free and not taut then
 					local ext = (e:OBBMaxs() - e:OBBMins()):Length() * 0.5 + 6
 					local down = -oldAng:Up()   -- (the hull still stands where it stood this step)
 					local c = p:LocalToWorld(p:GetMassCenter())
@@ -1822,14 +2479,15 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 				stepTo(e, np, na)
 				p:SetPos(np, true)
 				p:SetAngles(na)
-				e.SGCarryAt, e.SGCarryTick, e.SGCarryHull = np, tick, newPos
+				e.SGCarryAt, e.SGCarryTick, e.SGCarryHull, e.SGCarrySeen = np, tick, newPos, tick
 				-- Lying still on the deck it stays (a crate in the hangar "slowly gliding over the ships deck, if i push
 				-- it its gliding more"). Put somewhere new each step, the game forgets that it rests on the floor and its
 				-- grip is gone - so a slow thing that does not fall loses its sliding here.
-				if not topple and math.abs(lv.z) < 8 and lv.x * lv.x + lv.y * lv.y < 40 * 40 then
+				if not topple and not taut and math.abs(lv.z) < 8 and lv.x * lv.x + lv.y * lv.y < 40 * 40 then
 					lv = Vector(lv.x * 0.6, lv.y * 0.6, lv.z)
 					p:SetAngleVelocity(p:GetAngleVelocity() * 0.6)
 				end
+				if taut then lv = lv * 0.996 end
 				p:SetVelocity(LocalToWorld(lv, angle_zero, vector_origin, newAng))
 				e.SGCarryLV = lv
 				-- (a second still on the deck and nobody near: at rest)
@@ -1847,9 +2505,10 @@ local function carry(hull, k, oldPos, oldAng, newPos, newAng, vship)
 	for e, h in pairs(carried) do
 		if h == hull and not inside[e] then
 			carried[e] = nil
-			local far = IsValid(e) and jumped(e)
+			local far = IsValid(e) and (jumped(e) or tick - (e.SGCarrySeen or 0) > 15)   -- (or taken out while the ship stood)
 			if IsValid(e) then
 				e.SGCarryAt, e.SGCarryGood, e.SGLetOutAt = nil, nil, tick   -- (tests read SGLetOutAt)
+				if e.SGDangles then e.SGDangles, e.StarCoreFollower = nil, nil end
 				if isPair(e.SGCarryPair) then e.SGCarryPair:Remove() end
 				e.SGCarryPair, e.SGCarryPairOf = nil, nil
 			end
@@ -1867,6 +2526,65 @@ end
 -- ship is destroyed.
 local GROW_SPEED = 4000   -- units per second, per second (StarCore's acceleration, boost and gravity stay far below)
 local GROW_SPIN = 720     -- degrees per second, per second
+-- And there is a greatest speed: pushed on and on (ships set into each other, a rope that pulls at a parked one) a loose ship
+-- crept up to the engine's limits: 20,000 units a second, and 7272 degrees a second. The turning crashed the game: the physics
+-- looks as far round a body as its tips could move, so a big one that spins is listed with every piece of the place, the map's
+-- hills triangle by triangle (one body of 91 blocks alone over a flat map; ships of 11 to 36 blocks in a fleet).
+local TOP_SPEED, TOP_SPIN = 4000, 1080
+-- (a tip moves at most so fast, in units a second: a small ship may tumble quicker than a big one)
+-- (gm_construct: 4000 were still too many, a ship of 18 blocks at 511 degrees a second reached 3700 triangles of its hills)
+local TOP_TIP = 1500 * 57.3
+local HELM_TURN = 160     -- (the quickest turn a helm can be set to is 120, and it pitches and rolls)
+local topCV
+local function topSpeed()
+	topCV = topCV or GetConVar("starcore_max_speed")
+	return math.max(TOP_SPEED, topCV and topCV:GetFloat() * 1.2 or 0)
+end
+SpaceGrid.TopSpeed = topSpeed
+local function speedTop(hull, p)
+	local v, w, top = p:GetVelocity(), p:GetAngleVelocity(), topSpeed()
+	local rad = hull.SGMins and (hull.SGMaxs - hull.SGMins):Length() / 2 or 100
+	local turn = math.min(TOP_SPIN, TOP_TIP / math.max(rad, 50))
+	local core = hull.SGCore
+	if turn < HELM_TURN and IsValid(core) and core.Helm and core.Helm.on then turn = HELM_TURN end
+	local s, r = v:Length(), w:Length()
+	if SpaceGrid.OnSpin then SpaceGrid.OnSpin(hull, r, s) end   -- (for the tests: what the step before made of it)
+	if s > top then p:SetVelocity(v * (top / s)) end
+	if r > turn then p:AddAngleVelocity(w * (turn / r) - w) end
+	-- Flung: far over its top speed in a single step. Nothing flies like that, a tie or a wall throws it. A keel of a few blocks at
+	-- once, and if it goes on while it is tied to something that stands, it is parked, flown or not.
+	hull.SGFlung = math.max((hull.SGFlung or 0) - engine.TickInterval(), 0)
+	if s > top * 1.2 and not hull.SGHeldBy and not SpaceGrid.NoMoor then
+		hull.SGFlung = hull.SGFlung + 1
+		if SpaceGrid.CrowdCap then SpaceGrid.CrowdCap(hull, 2) end
+		if hull.SGFlung >= 3 and SpaceGrid.Moored and SpaceGrid.Moored(hull) then
+			hull.SGFlung = 0
+			SpaceGrid.KeelWant(hull, false)
+			hull.SGShakenParked = (hull.SGShakenParked or 0) + 1
+			if IsValid(hull.SGOwner) then SpaceGrid.Say(hull.SGOwner, "say.stuck") end
+		end
+	end
+end
+-- Wedged in something - a wall of the map, a building - a ship is shaken: every step the physics gives it another spin, now and
+-- then a very big one, and one step of that with many blocks among a map's hills was enough (21 blocks on gm_construct). So a ship
+-- that is spun like that again and again gets a keel of a few blocks for some seconds, and if it goes on, it is parked (not one
+-- that is flown or held in the physgun).
+local KICK, KICKED_CAP = 250, 4   -- (degrees a second more in one step)
+local function shaken(hull, k, kp)
+	local last, now = k.SGLastR, CurTime()
+	if not last or not kp:IsMotionEnabled() or (k.SGHolds or 0) > 0 or k.AGPRideWith or hull.AGPRideWith then k.SGLastR = nil return end
+	hull.SGKicks = math.max((hull.SGKicks or 0) - engine.TickInterval() * 2, 0)
+	if kp:GetAngleVelocity():Length() - last < KICK then return end
+	hull.SGKicks = hull.SGKicks + 1
+	if hull.SGKicks >= 2 and (k.SGBlocks or 1) > KICKED_CAP then SpaceGrid.CrowdCap(hull, KICKED_CAP) end
+	local core = hull.SGCore
+	if hull.SGKicks >= 10 and not hull.SGHeldBy and not (IsValid(core) and (core.Helm and core.Helm.on or core.DockedTo)) then
+		hull.SGKicks = 0
+		SpaceGrid.KeelWant(hull, false)
+		hull.SGShakenParked = (hull.SGShakenParked or 0) + 1   -- (tests read it)
+		if IsValid(hull.SGOwner) then SpaceGrid.Say(hull.SGOwner, "say.stuck") end
+	end
+end
 local function speedGuard(hull, k, kp)
 	if not kp:IsMotionEnabled() then
 		k.SGLastV, k.SGLastW = vector_origin, vector_origin   -- (frozen = at rest: let go, it starts from nothing)
@@ -1882,6 +2600,12 @@ local function speedGuard(hull, k, kp)
 		end
 		core = hull.SGCoreCache
 	end
+	-- (StarCore before 1.0.10 pulls the keel back to where it stood against the core when the helm took over. Taken while the
+	-- core was off its place for a moment - let go from a dock, built on in flight -, the ship slid away for good)
+	if IsValid(core) and core.PartRest and core.PartRest[k] then core.PartRest[k] = nil end
+	if not (k.AGPRideWith or hull.AGPRideWith or IsValid(core) and (core.DockedTo or core.AGPRideWith)) then
+		speedTop(hull, kp)
+	end
 	if hull.SGHeldBy or hull.SGWreck or k.AGPRideWith or hull.AGPRideWith or (IsValid(core) and (core.DockedTo or core.AGPRideWith)) then
 		k.SGLastV, k.SGLastW = nil, nil
 		return
@@ -1895,6 +2619,7 @@ local function speedGuard(hull, k, kp)
 		if s > most then
 			v = v * (most / s)
 			kp:SetVelocity(v)
+			SpaceGrid.ApartDeep(hull, true)
 			k.SGCutBack = (k.SGCutBack or 0) + 1   -- (tests read it)
 		end
 	end
@@ -1937,6 +2662,11 @@ local function hitPeople(hull, k, kp)
 				local lc = hull:WorldToLocal(c)
 				now[e] = lc
 				-- (who stood on this ship's deck a moment ago is aboard: its own walls do not hit)
+				-- (not taken from a ship kept apart from this one while still in that one: a copy pasted into a flying ship and let go
+				-- fell away with a citizen of the flying ship)
+				local was = e.SGAboard
+				local theirs = was and was.hull ~= hull and IsValid(was.hull) and ((k.SGApart and k.SGApart[was.hull] ~= nil) or (IsValid(was.hull.SGKeel) and was.hull.SGKeel.SGApart and was.hull.SGKeel.SGApart[hull] ~= nil)) and middleIn(was.hull, e)
+				if theirs then now[e] = nil continue end
 				if e:GetGroundEntity() == hull and not (e.SGAboard and (e.SGAboard.ride or 0) > CurTime()) then e.SGAboard = { hull = hull, tick = engine.TickCount() } end
 				local ab = e.SGAboard
 				-- (cut in two: who stood in the other half a moment ago is not hit by this one)
@@ -2002,18 +2732,32 @@ local function hitThings(hull, k, kp)
 		local p = e:GetPhysicsObject()
 		if IsValid(p) and p:IsMotionEnabled() and e:GetMoveType() == MOVETYPE_VPHYSICS and e:GetSolid() == SOLID_VPHYSICS and not e:IsPlayer() and not e:IsNPC()
 			and carried[e] ~= hull and not e.SGRiderOf and not e.SpaceGridHull and not e.SpaceGridKeel and not IsValid(e:GetParent()) and not e.AGPReplicator and not e.SGNoCarry
-			and not e:IsPlayerHolding() and e:GetClass() ~= "starcore" and e:BoundingRadius() < BIG and p:GetVelocity():LengthSqr() < 500 * 500
+			and not e:IsPlayerHolding() and e:GetClass() ~= "starcore" and e:BoundingRadius() < BIG
+			-- (faster than that: things that fly on their own - but a prop the ship has just knocked on is fast too, and a faster
+			-- ship went over it: a can in a cockpit at 1600, ptcans)
+			and (p:GetVelocity():LengthSqr() < 500 * 500 or e:GetClass() == "prop_physics")
 			and not (IsValid(core) and partOf[e] == core) then
 			local c = p:LocalToWorld(p:GetMassCenter())
 			local lc = hull:WorldToLocal(c)
 			now[e] = lc
 			local last = at[e]
+			-- (a can pressed on the glass crept through it less than a unit a step and was never looked at: measured from the
+			-- last place that was -, ptloose on a real server)
+			if last and last:DistToSqr(lc) <= 1 then now[e] = last end
 			if last and last:DistToSqr(lc) > 1 and last:DistToSqr(lc) < 150 * 150 then
 				local o = e:OBBMaxs() - e:OBBMins()
 				local b = math.Clamp(math.min(o.x, o.y, o.z) * 0.42, 1, 80)
 				local tr = util.TraceHull({ start = hull:LocalToWorld(last), endpos = c, mins = Vector(-b, -b, -b), maxs = Vector(b, b, b), ignoreworld = true, filter = function(x) return x == hull end })
+				-- (it touched the hull already: its middle alone)
+				if tr.StartSolid then
+					tr = util.TraceLine({ start = hull:LocalToWorld(last), endpos = c, ignoreworld = true, filter = function(x) return x == hull end })
+					if tr.Hit then tr.HitPos = tr.HitPos + tr.HitNormal * b end
+				end
 				if tr.Hit and not tr.StartSolid then
-					p:SetPos(p:GetPos() + (tr.HitPos + tr.HitNormal - c), true)
+					local to = tr.HitPos + tr.HitNormal
+					-- (in a corner of frames and glass that spot may be in the hull again: back to where it was, that was free)
+					if util.TraceLine({ start = to, endpos = to + tr.HitNormal, ignoreworld = true, filter = function(x) return x == hull end }).StartSolid then to = hull:LocalToWorld(last) end
+					p:SetPos(p:GetPos() + (to - c), true)
 					local pv = p:GetVelocity()
 					local want, have = v:Dot(tr.HitNormal) + 60, pv:Dot(tr.HitNormal)
 					if have < want then pv = pv + tr.HitNormal * (want - have) end
@@ -2024,6 +2768,52 @@ local function hitThings(hull, k, kp)
 			end
 		end
 	end
+end
+
+-- A small ship held in the physgun. It was moved as its hull, one body of up to 80 pieces: shaken over a hilly map that alone filled
+-- the physics' list, the game was gone. Now the hull in the hand touches nothing. The keel, a few blocks, flies with the speed
+-- the physgun gives the hull and meets walls and ships, and the hull follows it, as in flight. (moved by
+-- something else meanwhile - a tool, a jump?)
+local function putElsewhere(hull, hp)
+	return hull.SGPutAt ~= nil and hull:GetPos():Distance(hull.SGPutAt) > 64 + hp:GetVelocity():Length() * engine.TickInterval() * 3
+end
+local HELD_PUSH, HELD_TURN = 500, 120   -- (at most so much faster in one step)
+local function heldMove(hull, k, kp, hp)
+	if (hull.SGHandLook or 0) < CurTime() then hull.SGHandLook = CurTime() + 0.2 ridersInHand(hull, true) end
+	if not IsValid(hull.SGGhost) or hull.SGGhost ~= hp then hull.SGGhost = hp hp:EnableCollisions(false) end   -- (its body may be a new one: built on)
+	if not hp:IsMotionEnabled() then
+		-- (frozen by the right mouse key, let go in the same moment; or its body was made anew and the physgun lost it)
+		hull.SGHeldStill = (hull.SGHeldStill or 0) + 1
+		if hull.SGHeldStill > 30 then hook.Run("PhysgunDrop", hull.SGHeldBy, hull) end
+		return
+	end
+	hull.SGHeldStill = nil
+	if (k.SGHolds or 0) > 0 then return end
+	if not kp:IsMotionEnabled() then SpaceGrid.UnfreezeShip(hull) end
+	local w = hp:LocalToWorldVector(hp:GetAngleVelocity())
+	local v = hp:GetVelocity() + (w * (math.pi / 180)):Cross(kp:LocalToWorld(kp:GetMassCenter()) - hp:LocalToWorld(hp:GetMassCenter()))
+	-- (from the speed it really has: stopped by a wall it only leans on it. Given the full speed again every step, it was pushed
+	-- 36 units deeper each time and went through the walls of another ship)
+	local have, turns = kp:GetVelocity(), kp:LocalToWorldVector(kp:GetAngleVelocity())
+	-- (what pushed it back in the last step stands in that direction: for a moment it goes along it, not into it)
+	local set, now = k.SGHeldSet, CurTime()
+	if set and (have - set):Length() > 60 then k.SGHeldWall, k.SGHeldWallTill = (have - set):GetNormalized(), now + 0.12 end
+	if k.SGHeldWall and k.SGHeldWallTill > now then
+		local n = k.SGHeldWall
+		local into, was = -v:Dot(n), math.max(-have:Dot(n), 0)
+		if into > was + 25 then v = v + n * (into - was - 25) end
+	end
+	local dv, dw = v - have, w - turns
+	-- (at a wall or on a slope: gently, or it sinks into it while it slides along)
+	local push = k.SGHeldWall and k.SGHeldWallTill > now and HELD_PUSH / 5 or HELD_PUSH
+	if dv:Length() > push then v = have + dv * (push / dv:Length()) end
+	if dw:Length() > HELD_TURN then w = turns + dw * (HELD_TURN / dw:Length()) end
+	kp:SetVelocity(v)
+	k.SGHeldSet = v
+	kp:AddAngleVelocity(kp:WorldToLocalVector(w) - kp:GetAngleVelocity())
+	kp:Wake()
+	local core = hull.SGCore
+	if IsValid(core) and core.Helm and core.Helm.on and core.Helm.vel then core.Helm.vel = v end
 end
 
 hook.Add("Tick", "SpaceGrid.KeelFollow", function()
@@ -2041,10 +2831,13 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 				kp:EnableMotion(false)
 			end
 			if IsValid(kp) then
+				shaken(hull, k, kp)
+				if hull.SGHeldBy and IsValid(hp) then heldMove(hull, k, kp, hp) end
 				speedGuard(hull, k, kp)
+				k.SGLastR = kp:IsMotionEnabled() and kp:GetAngleVelocity():Length() or nil
 				-- (another ship's shut door or field is a wall for this ship: sv_doors.lua)
-				if kp:IsMotionEnabled() and not hull.SGHeldBy and SpaceGrid.SheetWall then SpaceGrid.SheetWall(hull, k, kp) end
-				if kp:IsMotionEnabled() and not hull.SGHeldBy and not k.AGPRideWith and SpaceGrid.ShieldWall then SpaceGrid.ShieldWall(hull, k, kp) end
+				if kp:IsMotionEnabled() and SpaceGrid.SheetWall then SpaceGrid.SheetWall(hull, k, kp) end
+				if kp:IsMotionEnabled() and not k.AGPRideWith and SpaceGrid.ShieldWall then SpaceGrid.ShieldWall(hull, k, kp) end
 				-- A frozen keel touches nothing (things spawned inside a ship fell through its floor). The game asks the
 				-- "keel touches only the map and other ships" rule (ShouldCollide, below) only about moving bodies: a
 				-- parked ship's frozen keel - boxes round whole rooms - pushed a crate spawned in a room out through the
@@ -2052,9 +2845,10 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 				local coll = kp:IsMotionEnabled()
 				if k.SGColl ~= coll then
 					k.SGColl = coll
+					if coll then SpaceGrid.ApartDeep(hull) end   -- (set into another ship: they pass each other first)
 					kp:EnableCollisions(coll)
 					-- (let go: what reaches into it now is let out first)
-					if coll and not hull.SGHeldBy then SpaceGrid.LyingIn(hull, true) end
+					if coll then SpaceGrid.LyingIn(hull, true) end
 					hull.SGShipsLook = 0
 					hull.SGRidersAt = 0   -- (and what is fixed in it is stowed, or let go)
 				end
@@ -2074,15 +2868,14 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 			if IsValid(kp) and IsValid(hp) then
 				local kpos, kang = kp:GetPos(), kp:GetAngles()
 				local hpos, hang = hull:GetPos(), hull:GetAngles()
-				if hull.SGHeldBy then
+				if hull.SGHeldBy and putElsewhere(hull, hp) then
 					place(k, kp, hpos, hang)
-					kp:SetVelocity(hp:GetVelocity())
-				elseif hp:IsMotionEnabled() or hull.SGUnfreezeAsked then
+				elseif not hull.SGHeldBy and (hp:IsMotionEnabled() or hull.SGUnfreezeAsked) then
 					-- (safety net) something else unfroze the ship one sees (another addon, a wire chip, an admin tool):
 					-- frozen again at once, its motion goes to the keel - as one moving body it could crash the game
 					-- not a wreck's: StarCore's destroy lets go of the frozen hull, its speed is 0, and the keel of a ship destroyed in
-					-- flight was stopped dead in the air - it fell straight down from there (800 -> 69, 1600 -> 0; test
-					-- wreckfast). The keel keeps its own speed and falls on along its way.
+					-- flight was stopped dead in the air - it fell straight down from there (800 -> 69, 1600 -> 0). The
+					-- keel keeps its own speed and falls on along its way.
 					local v = hull.SGWreck and kp:GetVelocity() or hp:GetVelocity()
 					hull.SGUnfreezeAsked = nil
 					hp:EnableMotion(false)
@@ -2090,7 +2883,7 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 					kp:EnableMotion(true)
 					kp:SetVelocity(v)
 					kp:Wake()
-				elseif hull.SGPutAt and hpos:DistToSqr(hull.SGPutAt) > 16 and kpos:DistToSqr(hull.SGKeelAt or kpos) < 1 then
+				elseif not hull.SGHeldBy and hull.SGPutAt and hpos:DistToSqr(hull.SGPutAt) > 16 and kpos:DistToSqr(hull.SGKeelAt or kpos) < 1 then
 					-- the hull was moved by something else, the keel stood: the keel goes to the hull
 					place(k, kp, hpos, hang)
 				elseif hpos:DistToSqr(kpos) > 0.0025 or turned(hang, kang) then
@@ -2101,9 +2894,17 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 					-- code, StarCore's jump, or stays)
 					if hpos:DistToSqr(kpos) < 512 * 512 then carry(hull, k, hpos, hang, kpos, kang, kp:GetVelocity()) end
 					place(hull, hp, kpos, kang)
+					-- (put there its body stands: in the hand it goes on, the physgun reckons with its speed)
+					if hull.SGHeldBy and hp:IsMotionEnabled() then
+						hp:SetVelocity(kp:GetVelocity())
+						hp:AddAngleVelocity(kp:GetAngleVelocity() - hp:GetAngleVelocity())
+					end
 				end
 				hull.SGPutAt, hull.SGKeelAt = hull:GetPos(), kp:GetPos()
-				if kp:IsMotionEnabled() and not hull.SGHeldBy and not k.AGPRideWith then hitPeople(hull, k, kp) hitThings(hull, k, kp) else k.SGPeople, k.SGLoose = nil, nil end
+				-- (it stands since a moment)
+				local tick = engine.TickCount()
+				if hull.SGSwayTick and hull.SGSwayTick ~= tick and math.max(hull.SGSwayTick + STAND, hull.SGStandTill or 0) > tick and not hull.SGHeldBy and not SpaceGrid.NoStandGuard then standGuard(hull) end
+				if kp:IsMotionEnabled() and not k.AGPRideWith then hitPeople(hull, k, kp) hitThings(hull, k, kp) else k.SGPeople, k.SGLoose = nil, nil end
 				if hull.SGStowShips and (hull.SGShipsPos ~= hull:GetPos() or hull.SGShipsAng ~= hull:GetAngles()) then hull.SGShipsPos, hull.SGShipsAng = hull:GetPos(), hull:GetAngles() placeShips(hull) end
 				-- what is welded on goes with the hull, wherever it went this step (sv_keel.lua's riders above)
 				if hull.SGRiders and next(hull.SGRiders) then
@@ -2113,6 +2914,7 @@ hook.Add("Tick", "SpaceGrid.KeelFollow", function()
 						placeRiders(hull, pos, ang)
 					end
 				end
+				if hull.SGJammed then SpaceGrid.CarryJammed(hull) end   -- (what is stuck in its walls: sv_crowd.lua)
 			end
 		end
 	end
@@ -2154,7 +2956,7 @@ local function keelMeets(k, o)
 	if o:IsPlayer() or o:IsNPC() or (o.IsNextBot and o:IsNextBot()) or o:IsWeapon() or o:IsRagdoll() or PASS[o:GetClass()] then return false end
 	if not o:IsSolid() or bit.band(o:GetSolidFlags(), FSOLID_TRIGGER) > 0 then return false end
 	-- its own ship: riders, what it carries, what hangs on it, the parts StarCore counts to it
-	if o.SGRiderOf == hull or carried[o] == hull or o == hull then return false end
+	if o.SGRiderOf == hull or carried[o] == hull or o.SGJammedIn == hull or o == hull then return false end
 	local r = rootOf(o)
 	if o:GetClass() == "shield_core_buble" then
 		-- (a shield core's bubble has a real shape and a rule of its own, who may pass: not asked here - but never its own ship)
@@ -2185,22 +2987,40 @@ local function keelMeets(k, o)
 end
 SpaceGrid.KeelMeets = keelMeets
 hook.Add("ShouldCollide", "SpaceGrid.Keel", function(a, b)
+	-- (a body that is being made touches nothing: SpaceGrid.MakeBody. Asked here too - the first answer counts, and which rule
+	-- the game asks first is chance: this one said yes for the core of every ship around it)
+	local m = SpaceGrid.Making
+	if m and (a == m or b == m) then return false end
+	-- (the body of a ramp or a lift's platform carries what is loose; ships and the map do not feel it)
+	if a.SpaceGridBody or b.SpaceGridBody then
+		local e = a.SpaceGridBody and b or a
+		if e:IsWorld() or e.SpaceGridHull or e.SpaceGridKeel then return false end
+		return
+	end
 	local k, o
+	if a.SpaceGridHull and b.SpaceGridHull then return end
+	-- (a very big hull and something else of many pieces, another addon's city or cruiser)
+	if (a.SpaceGridHull or b.SpaceGridHull) and not (a.SpaceGridKeel or b.SpaceGridKeel) then
+		local h, e = a, b
+		if b.SpaceGridHull then h, e = b, a end
+		if (h.SGPieces or 0) >= SpaceGrid.CROWD_ASK and not e:IsPlayer() and SpaceGrid.CrowdedThing(e, h) then return false end
+		return
+	end
 	if a.SpaceGridKeel then k, o = a, b elseif b.SpaceGridKeel then k, o = b, a else return end
 	if o:IsWorld() then return true end
 	-- (docked in a bigger ship with StarCore: it does not touch that ship - StarCore's own rule, sv_dock.lua)
 	if (k.StarCoreDockOn and k.StarCoreDockOn[o]) or (o.StarCoreDockOn and o.StarCoreDockOn[k]) then return false end
 	if o.SpaceGridKeel then return (k.SGCutMate and k.SGCutMate[o] or o.SGCutMate and o.SGCutMate[k]) == true end
-	if o.SpaceGridHull then return o ~= k.SGHull end
+	if o.SpaceGridHull then return o ~= k.SGHull and not SpaceGrid.Crowded(k, o) end
 	if string.StartWith(o:GetClass(), "func_") then return true end
 	return keelMeets(k, o)
 end)
 
--- Ramps and open gates (a play test on freespace13: no cockpit got into a gate that stands on a ramp, and
--- out of "Spawn" one came out in the ramp, one in the hall under the map's floor). A ramp reaches up to a few dozen units
--- under its gate's middle - a ship that fits through the gate did not fit over the ramp, and out of the gate its body
--- was in the ramp and the physics pushed it out any way, also down through the floor. So near an open gate a ship
--- passes its ramp, and goes on passing it until it is out of it.
+--
+--
+--
+--
+--
 local gates, around = {}, {}   -- (around: what a ship passes near an open gate - rings and ramps)
 timer.Create("SpaceGrid.GateThings", 2, 0, function()
 	gates, around = {}, {}
@@ -2220,6 +3040,10 @@ local function worldBox(hull)
 	end
 	return a, b
 end
+timer.Create("SpaceGrid.GatesOut", 0.1, 0, function()
+	if #around == 0 then return end
+	for hull in pairs(keeled) do if IsValid(hull) then SpaceGrid.GatesOut(hull, around) end end
+end)
 timer.Create("SpaceGrid.RampFree", 0.1, 0, function()
 	if #gates == 0 then return end
 	for hull in pairs(keeled) do
@@ -2347,6 +3171,7 @@ local function letOut(hull, st, place)
 		e:SetRenderMode(st.mode)
 		e:SetColor(st.color)
 		if not st.notSolid then e:SetNotSolid(false) end
+		if place and e.SetSGCame then e:SetSGCame(CurTime()) end   -- (a parked ship: it slides out with the one it stands in)
 		return
 	end
 	if st.stow then
@@ -2442,11 +3267,11 @@ local function holdAlong(hull, k)
 			local st = { e = e, stow = true, hidden = {} }
 			local function hide(v)
 				st.hidden[#st.hidden + 1] = { v, v:GetNoDraw(), bit.band(v:GetSolidFlags(), FSOLID_NOT_SOLID) > 0 }
-				v:SetNoDraw(true)
-				v:SetNotSolid(true)
-				for _, c in ipairs(v:GetChildren()) do hide(c) end
+				for _, c in pairs(v:GetChildren()) do hide(c) end
 			end
 			hide(e)
+			-- (hidden only once all are noted: a gate hides its ring and chevrons with it, they were noted as unseen and stayed so)
+			for _, v in ipairs(st.hidden) do v[1]:SetNoDraw(true) v[1]:SetNotSolid(true) end
 			e.SGGateHeld = true
 			if e.IsStargate and (e.IsOpen or e.Dialling or e.Active) and e.AbortDialling then e:AbortDialling() end
 			list[#list + 1] = st
@@ -2547,9 +3372,9 @@ hook.Add("StarGate.Lost", "SpaceGrid.Lost", function(e)
 end)
 -- nobody gets out of a car held in the ship while it is in the wormhole (the ship's own seats: AGP, agp_ride.lua)
 hook.Add("CanExitVehicle", "SpaceGrid.Gate", function(car) if car.SGGateHeld then return false end end)
--- the ship is gone (a gate's kawoosh, the remover, a cleanup): what was welded on is let go - held still while it rode,
--- it hung in the air where the hull had been (the author's play test). Not when the hull was joined into another ship:
--- its things are moved over and welded on there (sv_hull.lua MergeAt).
+--
+--
+--
 hook.Add("EntityRemoved", "SpaceGrid.RidersFree", function(e)
 	if not e.SpaceGridHull or IsValid(e.SGMergedInto) or not e.SGRiders then return end
 	for o in pairs(e.SGRiders) do if IsValid(o) then letGo(o, e) end end
@@ -2617,10 +3442,12 @@ hook.Add("Tick", "SpaceGrid.GateOut", function()
 			-- (through: out of the wormhole ride and seen again - or the ride never started)
 			if hull.SGGateIn == nil or (hull:GetPos():DistToSqr(hull.SGGateIn) > 250000) then
 				hull.SGGateOut, hull.SGGateIn = nil, nil
+				hull:SetSGCame(CurTime())
 				hull:SetNWFloat("SGGateCame", CurTime())   -- (cl_gate.lua: it comes out of a gate, it does not stand round one)
 				standOut(hull, k)
 				allOut(hull, true)
 				for _, dh in ipairs(dockedHulls(hull)) do
+					dh:SetSGCame(CurTime())
 					dh:SetNWFloat("SGGateCame", CurTime())
 					allOut(dh, true)
 				end
@@ -2647,38 +3474,57 @@ hook.Add("EntityTakeDamage", "SpaceGrid.KeelNoDamage", function(ent, dmg)
 	end
 end)
 
--- The physgun and the freeze / unfreeze keys act on the ship one sees. A small ship may be held: while held its hull
--- moves as one body and the keel follows; let go, the hull is frozen again and the keel takes over with its motion.
--- A bigger ship cannot be held (as one moving body it would crash the game near the map); the keys go to its keel.
-local told = setmetatable({}, { __mode = "k" })
+-- The physgun and the freeze / unfreeze keys act on the ship one sees. A ship of any size may be held: the physgun moves its hull,
+-- which touches nothing then, and the keel flies with it (heldMove, above); let go, the hull is frozen again and the keel flies on.
+-- The physgun sets the hull moving right after this question: it touches nothing from here on, not only from OnPhysgunPickup on (a
+-- hull of a thousand pieces, moving and solid for one step: too much for the physics). Not taken after all: solid again.
 hook.Add("PhysgunPickup", "SpaceGrid.Keel", function(ply, ent)
-	if not (IsValid(ent) and ent.SpaceGridHull and IsValid(ent.SGKeel)) then return end
-	if (ent.SGPieces or 0) <= PHYSGUN_MAX then return end
-	if IsValid(ply) and (told[ply] or 0) < CurTime() then
-		told[ply] = CurTime() + 4
-		SpaceGrid.Say(ply, "say.too_big_physgun", ent.SGPieces, PHYSGUN_MAX)
-	end
-	return false
+	if not (IsValid(ent) and ent.SpaceGridHull and IsValid(ent.SGKeel)) or SpaceGrid.TooBig(ent) or ent.SGHeldBy then return end
+	local hp = ent:GetPhysicsObject()
+	if not IsValid(hp) then return end
+	hp:EnableCollisions(false)
+	timer.Simple(0, function()
+		if IsValid(ent) and not ent.SGHeldBy and IsValid(hp) and not hp:IsMotionEnabled() then hp:EnableCollisions(true) end
+	end)
 end)
 hook.Add("OnPhysgunPickup", "SpaceGrid.Keel", function(ply, ent)
 	if not (IsValid(ent) and ent.SpaceGridHull and IsValid(ent.SGKeel)) then return end
 	ent.SGHeldBy = ply
+	local hp = ent:GetPhysicsObject()
+	if IsValid(hp) then ent.SGGhost, ent.SGHeldStill = hp, nil hp:EnableCollisions(false) end
+	ent.SGKeel.SGHeldSet, ent.SGKeel.SGHeldWall = nil, nil
+	ridersInHand(ent, true)
 end)
 hook.Add("PhysgunDrop", "SpaceGrid.Keel", function(ply, ent)
 	if not (IsValid(ent) and ent.SpaceGridHull and ent.SGHeldBy) then return end
-	ent.SGHeldBy = nil
+	ent.SGHeldBy, ent.SGHeldStill = nil, nil
 	local kp, hp = SpaceGrid.Body(ent), ent:GetPhysicsObject()
 	if IsValid(kp) and IsValid(hp) and kp ~= hp then
 		local moving = hp:IsMotionEnabled()
-		local v, w = hp:GetVelocity(), hp:GetAngleVelocity()
-		place(ent.SGKeel, kp, ent:GetPos(), ent:GetAngles())
+		local v, w = kp:GetVelocity(), kp:GetAngleVelocity()
+		local elsewhere = putElsewhere(ent, hp)
 		hp:EnableMotion(false)
+		if elsewhere then place(ent.SGKeel, kp, ent:GetPos(), ent:GetAngles()) else place(ent, hp, kp:GetPos(), kp:GetAngles()) end
+		-- (still again: things meet its real shape - from the next step on: right after this the physgun gives it its own weight
+		-- back, and for that the game lets it move for an instant. 215 pieces, solid and moving on gm_construct: a crash)
+		if ent.SGGhost then
+			ent.SGGhost, ent.SGGhostLeft = nil, true
+			timer.Simple(0, function()
+				if IsValid(ent) then ent.SGGhostLeft = nil end
+				local p = IsValid(ent) and not ent.SGHeldBy and ent:GetPhysicsObject()
+				if IsValid(p) and not p:IsMotionEnabled() then p:EnableCollisions(true) end
+			end)
+		end
+		ridersInHand(ent, false)
+		ent.SGHandLook = nil
+		ent.SGPutAt, ent.SGKeelAt = ent:GetPos(), kp:GetPos()
 		kp:EnableMotion(moving)
 		if moving then
 			kp:SetVelocity(v)
 			kp:AddAngleVelocity(w - kp:GetAngleVelocity())
 			kp:Wake()
 			ent.SGKeel.SGLastV, ent.SGKeel.SGLastW = v, w   -- (thrown with the physgun: that speed is its own)
+			SpaceGrid.ApartDeep(ent)   -- (let go in another ship: they pass each other)
 		end
 	end
 end)
@@ -2693,8 +3539,8 @@ function SpaceGrid.UnfreezeShip(hull)
 	local k = IsValid(hull) and hull.SGKeel
 	if not IsValid(k) then return end
 	for e in pairs(constraint.GetAllConstrainedEntities(k) or { [k] = true }) do
-		-- (riders stay frozen: they go with the hull)
-		local p = IsValid(e) and e ~= hull and not e.SGRiderOf and not IsValid(e:GetParent()) and e:GetPhysicsObject()
+		-- (riders stay frozen, and what is stuck in its walls: they go with the hull)
+		local p = IsValid(e) and e ~= hull and not e.SGRiderOf and not e.SGJammedIn and not IsValid(e:GetParent()) and e:GetPhysicsObject()
 		if IsValid(p) then p:EnableMotion(true); p:Wake() end
 	end
 	local core = SpaceGrid.CoreOf and SpaceGrid.CoreOf(hull)
@@ -2762,8 +3608,46 @@ if PO and not PO.SGEnableMotion then
 				if on then e.SGUnfreezeAsked = true return end
 				e.SGUnfreezeAsked = nil
 			end
+			-- (a keel let go by something else - the helm, a tool: with fewer blocks first where it is too crowded)
+			if on and IsValid(e) and e.SpaceGridKeel and not p:IsMotionEnabled() and (e.SGHolds or 0) == 0 and SpaceGrid.CrowdFit(e) then return end
 		end
 		return PO.SGEnableMotion(p, on)
+	end
+end
+-- A ship in the physgun touches nothing, whoever asks for it: the game's own constraint.RemoveAll makes all it unties solid again,
+-- also when only a prop welded to the ship is removed. 237 moving pieces met everything around at once: a crash. (let go it
+-- is solid again: PhysgunDrop above)
+if PO and not PO.SGEnableCollisions then
+	PO.SGEnableCollisions = PO.EnableCollisions
+	PO.EnableCollisions = function(p, on)
+		if on and IsValid(p) and not SpaceGrid.NoGhostGuard then
+			local e = p:GetEntity()
+			if IsValid(e) and e.SpaceGridHull and (e.SGHeldBy or e.SGGhostLeft) and IsValid(e.SGKeel) then return end
+		end
+		return PO.SGEnableCollisions(p, on)
+	end
+end
+-- SetMass on a frozen body sets it free for a moment, and in that moment it is listed with all that is around it (a weight
+-- tool on a big ship beside another one): meanwhile it touches nothing
+if PO and not PO.SGSetMass then
+	PO.SGSetMass = PO.SetMass
+	PO.SetMass = function(p, mass)
+		local e = IsValid(p) and p:GetEntity()
+		if IsValid(e) and (e.SpaceGridHull or e.SpaceGridKeel) and not p:IsMotionEnabled() and not SpaceGrid.Making then
+			local had = e:GetCustomCollisionCheck()
+			e:SetCustomCollisionCheck(true)
+			SpaceGrid.Making = e
+			-- (the map is not asked about, it fills the list all the same: a parked ship of 143 pieces over the hills of gm_construct,
+			-- A body without collisions is in no list)
+			local on = p:IsCollisionEnabled()
+			if on then p:EnableCollisions(false) end
+			PO.SGSetMass(p, mass)
+			if on then p:EnableCollisions(true) end
+			SpaceGrid.Making = nil
+			e:SetCustomCollisionCheck(had)
+			return
+		end
+		return PO.SGSetMass(p, mass)
 	end
 end
 -- Gredwitch's bombs push, unfreeze and unweld what is near the blast unless this hook says no: the ship one sees and

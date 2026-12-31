@@ -60,6 +60,7 @@ if SERVER then
 		local hull = self:GetParent()
 		if IsValid(hull) and hull.CPPICanTool and hull:CPPICanTool(ply, "spacegrid_build") == false then return end
 		self:SGSetOn(not self:GetOn())
+		SpaceGrid.Play(self, SpaceGrid.Sounds.light, 60, 0.5)
 	end
 
 	function ENT:TriggerInput(name, value)
@@ -83,6 +84,8 @@ function ENT:DrawTranslucent()
 	render.SetMaterial(GLOW)
 	render.DrawSprite(self:GetPos() + self:GetForward() * 2, s, s, WHITE)
 end
+-- (cut off at the horizon of a gate the ship flies through, cl_gate.lua)
+ENT.DrawTranslucent = SpaceGrid.CutAtGate(ENT.DrawTranslucent)
 
 function ENT:OnRemove()
 	if IsValid(self.SGProj) then self.SGProj:Remove() end

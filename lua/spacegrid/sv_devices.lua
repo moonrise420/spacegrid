@@ -56,7 +56,7 @@ end
 
 -- Use on the ship while looking at a lift shaft from near (called by the hull's Use after seats and legs): the lift
 -- comes to that deck. Returns true when a lift was called.
-local function isShaft(t) return t:find("^s_lift") ~= nil end
+local function isShaft(t) return t:find("^[sm]_lift") ~= nil end
 function SpaceGrid.UseLift(hull, ply)
 	if not IsValid(ply) or not ply:IsPlayer() or ply:InVehicle() then return end
 	if SpaceGrid.ToolHasUse(ply) then return end   -- a held Use is the tool's; a tap is a Use (sv_use.lua)
@@ -64,31 +64,40 @@ function SpaceGrid.UseLift(hull, ply)
 	if tr.Entity ~= hull or tr.HitPos:DistToSqr(ply:EyePos()) > 170 * 170 then return end
 	local part = SpaceGrid.PartAtWorld(hull, tr.HitPos, tr.HitNormal)
 	if not part or not isShaft(part.t) then return end
+	if SpaceGrid.Powered and not SpaceGrid.Powered(hull) then   -- (no ship energy: the lift does not come)
+		SpaceGrid.Say(ply, "say.crew_nopower")
+		return true
+	end
 	return SpaceGrid.CallLift(hull, part)
 end
 
--- send the lift of a shaft piece to that piece's deck: down the shaft to its bottom piece, whose platform it is
-function SpaceGrid.CallLift(hull, part)
+-- send the lift of a shaft piece to that piece's deck: down the shaft to its bottom piece, whose platform it is.
+-- (A middle piece can stand upside down in the shaft: which way is down is read from the piece asked, and when there is no
+-- platform that way, the other way is looked through too.)
+local function liftFrom(hull, part, way)
 	local st = hull.SG
-	local deck, cur, from = 0, part, nil
+	local deck, cur = 0, part
 	while deck < 64 do
 		local g = hull.SGDevices and hull.SGDevices[cur.id]
 		local lift = g and g[1]
-		if IsValid(lift) and lift:GetClass() == "spacegrid_lift" then
-			lift:SGGo(deck)
-			return true
-		end
+		if IsValid(lift) and lift:GetClass() == "spacegrid_lift" then return lift, deck end
 		local nxt
 		for i, port in ipairs(SpaceGrid.Parts[cur.t].ports) do
 			local l = cur.links[i]
-			local o = port.type == "V" and l and l[1] ~= from and st.parts[l[1]]
-			-- downwards: the neighbour through the opening that looks away from this piece's own roof
-			if o and isShaft(o.t) and (o.pos - cur.pos):Dot(cur.ang:Up()) < -1 then nxt = o end
+			local o = (port.type == "V" or port.type == "G") and l and st.parts[l[1]]
+			if o and isShaft(o.t) and (o.pos - cur.pos):Dot(way) > 1 then nxt = o end
 		end
-		if not nxt then return false end
-		from, cur, deck = cur.id, nxt, deck + 1
+		if not nxt then return end
+		cur, deck = nxt, deck + 1
 	end
-	return false
+end
+function SpaceGrid.CallLift(hull, part)
+	local up = part.ang:Up()
+	local lift, deck = liftFrom(hull, part, -up)
+	if not lift then lift, deck = liftFrom(hull, part, up) end
+	if not lift then return false end
+	lift:SGGo(deck)
+	return true
 end
 
 -- The ship's room lights: on unless its main switch (entity spacegrid_switch) has put them out. The clients draw

@@ -12,21 +12,22 @@ TOOL.ClientConVar["part"] = "s_straight"
 TOOL.ClientConVar["port"] = "1"
 TOOL.ClientConVar["twist"] = "0"
 TOOL.ClientConVar["join"] = "1"
-TOOL.Information = { { name = "left" }, { name = "right" }, { name = "reload" }, { name = "left_use", icon2 = "gui/e.png" }, { name = "reload_use", icon2 = "gui/e.png" } }
+TOOL.ClientConVar["row"] = "4"
+TOOL.ClientConVar["both"] = "0"
+TOOL.Information = { { name = "left" }, { name = "left_row" }, { name = "right" }, { name = "right_use", icon2 = "gui/e.png" }, { name = "reload" }, { name = "left_use", icon2 = "gui/e.png" }, { name = "reload_use", icon2 = "gui/e.png" } }
 
 if CLIENT then
 	-- the tool's own lines (name, what the buttons do) in the game's language; again whenever that changes
 	local function words()
-		for _, k in ipairs({ "name", "desc", "left", "right", "reload", "left_use", "reload_use" }) do
+		for _, k in ipairs({ "name", "desc", "left", "left_row", "right", "right_use", "reload", "left_use", "reload_use" }) do
 			language.Add("tool.spacegrid_build." .. k, SpaceGrid.T("tool." .. k))
 		end
 	end
-	words()
-	cvars.AddChangeCallback("gmod_language", function() timer.Simple(0, words) end, "SpaceGrid.ToolWords")
-	-- a new part starts the right way round: its first opening, not turned (the turn of the part before stayed and
-	-- a cockpit came on sideways -, the author's play test)
+	SpaceGrid.OnLanguage("ToolWords", words)
+	--
+	--
 	cvars.AddChangeCallback("spacegrid_build_part", function(_, old, new)
-		-- (set at once, not queued: a port or turn sent right after the part - the test suites do so - must win)
+		--
 		if old ~= new then
 			local cp, ct = GetConVar("spacegrid_build_port"), GetConVar("spacegrid_build_twist")
 			if cp then cp:SetInt(1) end
@@ -103,12 +104,17 @@ end
 function SpaceGrid.ToolTarget(ply, tr, typ, own, twist)
 	local def = SpaceGrid.Parts[typ]
 	if not def then return nil end
-	local function onto(hull, lpos, lang, a, b)
+	local function onto(hull, lpos, lang, a, b, via)
 		local why
 		if not lpos then why, lpos, lang = lang, a, b end   -- (nil, why, pos, ang) when there is no room
 		if not lpos then return { hull = hull, ok = false, why = why } end
 		local pos, ang = LocalToWorld(lpos, lang, hull:GetPos(), hull:GetAngles())
-		return { hull = hull, lpos = lpos, lang = lang, pos = pos, ang = ang, ok = why == nil, why = why }
+		return { hull = hull, lpos = lpos, lang = lang, pos = pos, ang = ang, ok = why == nil, why = why, via = why == nil and via or nil }
+	end
+	-- a whole ready-made ship is always a ship of its own: on the ground, on a deck, in a hangar (sh_sets.lua)
+	if def.ship then
+		if not tr.Hit or tr.HitSky or (IsValid(tr.Entity) and tr.Entity:IsPlayer()) then return nil end
+		return { pos = tr.HitPos + Vector(0, 0, 1 - def.mins.z), ang = Angle(0, math.Round(ply:EyeAngles().y / 45) * 45, 0), ok = true }
 	end
 	-- 0. a plug (end cap, glass or force-field plug) looking through a joint of its size: it goes into the joint as
 	-- its wall (sh_core.lua, JointSeals) - two joined halls shut at one opening, joined at the others (the first
@@ -151,6 +157,14 @@ function SpaceGrid.ToolTarget(ply, tr, typ, own, twist)
 	local rh, rp, ri, other = SpaceGrid.AimPort(tr, ptype)
 	if rh and ptype then return onto(rh, SpaceGrid.PlacementAt(rh.SG, typ, own, twist, rp, ri)) end
 	if miss then return miss end
+	-- (an open end of another size looked through: with the wall between the two sizes, sh_core.lua)
+	if other and ptype and not SpaceGrid.IsMount(ptype) then
+		local oh, op, oi = SpaceGrid.AimPort(tr, other)
+		if oh then
+			local p, a, bp, bi, via = SpaceGrid.BridgePlacement(oh.SG, typ, own, twist, op, oi)
+			if p then return onto(oh, p, a, bp, bi, via) end
+		end
+	end
 	if other and ptype then
 		if SpaceGrid.IsMount(ptype) then return { ok = false, why = "mount not opening" } end
 		-- (made no sense - right click does nothing for a door, a gate or a hangar door: they have one opening only)
@@ -161,7 +175,6 @@ function SpaceGrid.ToolTarget(ply, tr, typ, own, twist)
 		return { ok = false, why = "size_differs", whyA = { other, ptype, other } }
 	end
 	if not tr.Hit or tr.HitSky or (IsValid(tr.Entity) and tr.Entity:IsPlayer()) then return nil end
-	if ptype and SpaceGrid.IsMount(ptype) then return { ok = false, why = "mount only" } end
 	-- 3. a new ship: upright on the spot, turned to the player in steps of 45 degrees
 	local yaw = math.Round(ply:EyeAngles().y / 45) * 45
 	return { pos = tr.HitPos + Vector(0, 0, 1 - def.mins.z), ang = Angle(0, yaw, 0), ok = true }
@@ -172,14 +185,14 @@ local function mayTouch(ply, hull)
 	return true
 end
 
--- R through an end opened by hand shuts it again. The line may go on into the open, hitting no ship at all, so every
--- ship is asked; the opening only has to come before what the line hits (`reach`). From outside a hangar that is its
--- floor or far wall - the hangar must not be taken away then (the author's play test: only 250 units counted, a
--- hangar is wider, and only the nearest free opening on the line was asked - the far end behind it). R through
--- a joint (two parts joined at an opening) shuts it with the end wall of its size; R through a joint that has a
--- wall or plug already takes that out (a force-field plug lets the line through: the hall behind it was taken
--- away). The nearest opening on the line counts, an opened end or a joint (two Gate Halls joined at their
--- hangars, R aimed into the joint took the second hall away - "Shut it with a wall").
+--
+--
+--
+--
+--
+--
+--
+--
 local function shutEndOnLine(ply, start, normal, reach)
 	if CLIENT then return false end
 	local bh, bkey, bt, jh, jkey, jt, jtype
@@ -215,11 +228,11 @@ local function shutEndOnLine(ply, start, normal, reach)
 	return true
 end
 
--- Looking out of an open end into empty space the tool gun's line hits nothing, and then the tool gun calls none of
--- the tool's buttons (sandbox gmod_tool: PrimaryAttack, SecondaryAttack and Reload stop when DoToolTrace finds
--- nothing). Yet that is how a cockpit is set onto a front opening: the ghost shows out there, but a click did not
--- place it, a right click did not turn it, R did not shut the end (the author's play test). So the three buttons
--- are heard here too - only when the line hits nothing; else the tool gun calls them itself.
+--
+--
+--
+--
+--
 if SERVER then
 	local BUTTONS = { [IN_ATTACK] = { "LeftClick", 1 }, [IN_ATTACK2] = { "RightClick", 2 }, [IN_RELOAD] = { "Reload", 3 } }
 	hook.Add("KeyPress", "SpaceGrid.ToolIntoSpace", function(ply, key)
@@ -286,6 +299,16 @@ local function joinClick(tool, ply, tr)
 	return ok
 end
 
+-- the other parts of a click (a row, the other side) onto the ship, where there is still room; their parts go into `new`
+local function more(hull, typ, extras, new)
+	local def = SpaceGrid.Parts[typ]
+	for _, q in ipairs(extras) do
+		if not SpaceGrid.StateOverlap(hull.SG, def, q[1], q[2]) then
+			for _, p in ipairs(SpaceGrid.AddAny(hull, typ, q[1], q[2], q[3]) or {}) do new[#new + 1] = p end
+		end
+	end
+end
+
 function TOOL:LeftClick(tr)
 	if CLIENT then return true end
 	local ply = self:GetOwner()
@@ -307,36 +330,53 @@ function TOOL:LeftClick(tr)
 		SpaceGrid.Say(ply, "say.joint_shut")
 		undo.Create("SpaceGrid part")
 		undo.AddFunction(function()
-			if IsValid(hull) and hull.SG then SpaceGrid.SetJointSeal(hull, key, before) end
+			if not (IsValid(hull) and hull.SG) then return false end   -- (nothing left to undo: the game goes on to the one before)
+			SpaceGrid.SetJointSeal(hull, key, before)
 		end)
 		undo.SetPlayer(ply)
 		undo.SetCustomUndoText("Undone " .. (SpaceGrid.Parts[typ].name or typ))
 		undo.Finish()
 		return true
 	end
-	local hull, part = t.hull, nil
+	local hull, new = t.hull, nil
+	local n = (SpaceGrid.Parts[typ].set and #SpaceGrid.Parts[typ].set or 1) + #(t.via or {})   -- (a ready-made room: all its parts)
+	-- (a row, and the other side of the ship: sh_rows.lua)
+	local alone = hull and self:GetClientNumber("join") == 0
+	local extras = SpaceGrid.ToolExtras(alone and { ok = true } or t, typ, self:GetClientNumber("port"), ply:KeyDown(IN_WALK) and math.Clamp(self:GetClientNumber("row"), 2, 8) or 1,
+		self:GetClientNumber("both") ~= 0, IsValid(hull) and hullOf(tr.Entity) == hull and hull:WorldToLocal(tr.HitPos) or nil)
+	for _, q in ipairs(extras) do n = n + 1 + #(q[3] or {}) end
 	-- "join" off: the part is set down exactly where it would have been joined, but as a ship of its own
-	if hull and self:GetClientNumber("join") == 0 then hull = nil end
+	if alone then hull = nil end
+	if SpaceGrid.OverLimit and SpaceGrid.OverLimit(ply, 0, n) then return false end
 	if hull then
 		if not mayTouch(ply, hull) then return false end
-		part = SpaceGrid.AddPart(hull, typ, t.lpos, t.lang)
-		if not part then return false end
-		if SpaceGrid.PaintInherit then SpaceGrid.PaintInherit(hull, part) end   -- (the paint of the part it snaps on, sh_paint.lua)
+		new = SpaceGrid.AddAny(hull, typ, t.lpos, t.lang, t.via)   -- (with the paint of the part it snaps on, sh_sets.lua)
+		if not new then return false end
+		more(hull, typ, extras, new)
+		SpaceGrid.PaintNew(ply, hull, new)   -- (what has no paint from the ship: the player's saved look)
 		SpaceGrid.Commit(hull)
 	else
 		if not gamemode.Call("PlayerSpawnSENT", ply, "spacegrid_hull") then return false end
 		hull = SpaceGrid.CreateHull(t.pos, t.ang, ply)
 		if not IsValid(hull) then return false end
-		part = SpaceGrid.AddPart(hull, typ, Vector(0, 0, 0), Angle(0, 0, 0))
+		new = SpaceGrid.AddAny(hull, typ, Vector(0, 0, 0), Angle(0, 0, 0))
+		if not new then hull:Remove() return false end
+		more(hull, typ, extras, new)
+		SpaceGrid.PaintNew(ply, hull, new)
 		SpaceGrid.Commit(hull)
 		gamemode.Call("PlayerSpawnedSENT", ply, hull)
 		ply:AddCleanup("sents", hull)
 	end
-	local pid = part.id
-	SpaceGrid.Play(hull:LocalToWorld(part.pos), SpaceGrid.Sounds.tool.place)
+	local ids = {}   -- (the part first, then the walls that came along)
+	for i, p in ipairs(new) do ids[i] = p.id end
+	SpaceGrid.Play(hull:LocalToWorld(new[1].pos), SpaceGrid.Sounds.tool.place)
 	undo.Create("SpaceGrid part")
 	undo.AddFunction(function()
-		if IsValid(hull) and hull.SG and hull.SG.parts[pid] then SpaceGrid.RemovePart(hull, pid) end
+		-- (the ship or the part is gone already: false, and the game undoes the one before instead. Without it every part of a
+		-- removed ship took a press that did nothing)
+		if not (IsValid(hull) and hull.SG) then return false end
+		if ids[2] then return SpaceGrid.RemoveParts(hull, ids) ~= nil end
+		return hull.SG.parts[ids[1]] ~= nil and SpaceGrid.RemovePart(hull, ids[1]) ~= nil
 	end)
 	undo.SetPlayer(ply)
 	undo.SetCustomUndoText("Undone " .. (SpaceGrid.Parts[typ].name or typ))
@@ -344,15 +384,25 @@ function TOOL:LeftClick(tr)
 	return true
 end
 
-function TOOL:RightClick()
+function TOOL:RightClick(tr)
 	if CLIENT then return false end
 	local ply = self:GetOwner()
+	-- Use + right click: go on with the part aimed at (no way to the menu)
+	if ply:KeyDown(IN_USE) then
+		local hull = tr and hullOf(tr.Entity)
+		local part = IsValid(hull) and hull.SpaceGridHull and hull.SG and SpaceGrid.PartAtWorld(hull, tr.HitPos, tr.HitNormal)
+		local def = part and SpaceGrid.Parts[part.t]
+		if not def or SpaceGrid.MenuHidden[part.t] then return false end
+		ply:ConCommand("spacegrid_build_part " .. part.t)
+		SpaceGrid.Play(tr.HitPos, SpaceGrid.Sounds.tool.take)
+		return false
+	end
 	local def = SpaceGrid.Parts[self:GetClientInfo("part")]
 	if not def then return false end
 	-- Right click: the next opening the part goes on by. A part with one opening (a cockpit) turns instead (a cockpit
 	-- could not be turned). Sprint + right click: only the turn. Openings that are not square turn by half turns only.
-	-- (from 11-19 to 11-21 a round of right clicks turned the part a step after its last opening, and a Gate hall
-	-- came on its side.)
+	-- (once a round of right clicks turned the part a step after its last opening, and a Gate hall came on its
+	-- side.)
 	local n = math.max(SpaceGrid.OwnPorts(def), 1)
 	local port, twist = (self:GetClientNumber("port") - 1) % n + 1, self:GetClientNumber("twist") % 4
 	local square = false
@@ -372,9 +422,9 @@ function TOOL:RightClick()
 end
 
 -- R on the skin of a big room right at the seam where it is joined to another big room means that joint: its wall
--- goes in, or out (round 5 of the night loop: aimed from outside at the seam of two joined Gate Halls, or from inside
--- the joint at its rim, R took a whole hall away). Only rooms this big: a corridor or a small room piece near its
--- joint is taken off by R as always. Returns the joint's key and opening type.
+-- goes in, or out (aimed from outside at the seam of two joined Gate Halls, or from inside the joint at its rim, R
+-- took a whole hall away). Only rooms this big: a corridor or a small room piece near its joint is taken off by R
+-- as always. Returns the joint's key and opening type.
 local SEAM, BIG = 48, 1000
 local function bigPart(def)
 	if not def or not def.mins or not def.maxs then return false end
@@ -421,7 +471,8 @@ function TOOL:Reload(tr)
 	if not ply:KeyDown(IN_USE) and IsValid(d) and d.SpaceGridDoor and IsValid(dh) and dh.SG and mayTouch(ply, dh) then
 		local at = d:WorldSpaceCenter()
 		if d.SGJoint then
-			SpaceGrid.SetJointSeal(dh, d.SGJoint, nil)
+			local e = dh.SG.ends[d.SGJoint]
+			if e and e.step then SpaceGrid.SetEndOpen(dh, d.SGJoint, true) else SpaceGrid.SetJointSeal(dh, d.SGJoint, nil) end
 			SpaceGrid.Play(at, SpaceGrid.Sounds.tool.take)
 			return true
 		end
@@ -443,6 +494,13 @@ function TOOL:Reload(tr)
 	if not IsValid(hull) or not hull.SpaceGridHull then return false end
 	if not mayTouch(ply, hull) then return false end
 	if not ply:KeyDown(IN_USE) then
+		-- the railing on a free side of a landing: away, and back again (sh_steps.lua)
+		local rail, off = SpaceGrid.RailAt(hull.SG, hull:WorldToLocal(tr.HitPos))
+		if rail then
+			SpaceGrid.SetEndOpen(hull, rail, not off)
+			SpaceGrid.Play(tr.HitPos, off and SpaceGrid.Sounds.tool.place or SpaceGrid.Sounds.tool.take)
+			return true
+		end
 		local key = SpaceGrid.EndAtWorld(hull, tr.HitPos)
 		local e = key and hull.SG.ends[key]
 		if e and e.joint then
@@ -476,9 +534,9 @@ function TOOL:Reload(tr)
 			return true
 		end
 	end
-	-- R on a door or field that belongs to a room (a Gate Hall's own doors): not the whole room for it (the
-	-- author's play test - R on the hall's door took the hall away). A doorway, a gate, a plug: the door is the
-	-- part, R takes it as before.
+	--
+	--
+	--
 	if not ply:KeyDown(IN_USE) and IsValid(tr.Entity) and tr.Entity.SpaceGridDoor and not SpaceGrid.IsDoorPart(part.t) then
 		SpaceGrid.Say(ply, "say.door_of_room")
 		return false
@@ -527,29 +585,85 @@ if CLIENT then
 	-- the ghost: where the part would go, green when it fits, red when not. Drawn here on the client (the tool's own
 	-- ghost entity exists on the server only in single player).
 	local ghost
+	local more, moreOf = {}, nil   -- (a ready-made room: the other parts of it; a row, the other side)
+	local exSig, exList
 	local function drop()
 		if IsValid(ghost) then ghost:Remove() end
 		ghost = nil
+		for _, g in pairs(more) do if IsValid(g) then g:Remove() end end
+		more, moreOf = {}, nil
 	end
 	function SpaceGrid.GhostEnt() return ghost end
 	hook.Add("Think", "SpaceGrid.Ghost", function()
 		local ply = LocalPlayer()
 		local wep = IsValid(ply) and ply:GetActiveWeapon()
-		-- (in a seat the tool cannot be used: a ghost stayed there and shook along in flight -, the author's play test)
+		--
 		if not IsValid(wep) or ply:InVehicle() or wep:GetClass() ~= "gmod_tool" or GetConVarString("gmod_toolmode") ~= "spacegrid_build" then drop() return end
 		local typ = GetConVarString("spacegrid_build_part")
 		local def = SpaceGrid.Parts[typ]
 		local t = def and SpaceGrid.ToolTarget(ply, ply:GetEyeTrace(), typ, GetConVarNumber("spacegrid_build_port"), GetConVarNumber("spacegrid_build_twist"))
 		if not t or not t.pos then drop() return end
-		if not IsValid(ghost) or ghost:GetModel() ~= def.model then
+		-- (a row, the other side: worked out again only when something changed, a big ship has many places to look at)
+		local row = ply:KeyDown(IN_WALK) and math.Clamp(GetConVarNumber("spacegrid_build_row"), 2, 8) or 1
+		local both = GetConVarNumber("spacegrid_build_both") ~= 0
+		local extras = {}
+		if row > 1 or both then
+			local alone = t.hull and GetConVarNumber("spacegrid_build_join") == 0
+			local hit = IsValid(t.hull) and hullOf(ply:GetEyeTrace().Entity) == t.hull and t.hull:WorldToLocal(ply:GetEyeTrace().HitPos) or nil
+			local sig = table.concat({ typ, row, tostring(both), tostring(alone), tostring(t.ok), tostring(t.hull), tostring(t.lpos), tostring(t.lang), GetConVarNumber("spacegrid_build_port"),
+				IsValid(t.hull) and t.hull.SG.rev or 0 }, "/")
+			if sig ~= exSig then exSig, exList = sig, SpaceGrid.ToolExtras(alone and { ok = true } or t, typ, GetConVarNumber("spacegrid_build_port"), row, both, hit) end
+			extras = exList
+		end
+		-- (a ready-made room is shown with all its parts, a part of another size with the wall that comes in between)
+		local key = (def.set or t.via or extras[1]) and typ .. "/" .. (t.via and t.via[1].t or "") .. "/" .. (t.via and t.via[2] and t.via[2].t or "") .. "/" .. #extras or nil
+		for _, q in ipairs(extras) do for _, v in ipairs(q[3] or {}) do key = key .. "/" .. v.t end end
+		if not IsValid(ghost) or ghost:GetModel() ~= def.model or moreOf ~= key then
 			drop()
+			moreOf = key
 			ghost = ClientsideModel(def.model, RENDERGROUP_TRANSLUCENT)
 			if not IsValid(ghost) then return end
 			ghost:SetRenderMode(RENDERMODE_TRANSCOLOR)
 		end
+		local col = t.ok and Color(120, 255, 160, 150) or Color(255, 90, 70, 150)
+		local function also(i, typ2, p, a, mdl)
+			local g = more[i]
+			if not IsValid(g) then
+				g = ClientsideModel(mdl or SpaceGrid.Parts[typ2].model, RENDERGROUP_TRANSLUCENT)
+				if not IsValid(g) then return end
+				g:SetRenderMode(RENDERMODE_TRANSCOLOR)
+				more[i] = g
+			end
+			g:SetPos(p) g:SetAngles(a) g:SetColor(col)
+		end
+		do
+			local k = 100
+			for _, q in ipairs(extras) do
+				local bp, ba = t.pos, t.ang
+				if t.lpos and IsValid(t.hull) and GetConVarNumber("spacegrid_build_join") ~= 0 then bp, ba = t.hull:GetPos(), t.hull:GetAngles() end
+				also(k, typ, LocalToWorld(q[1], q[2], bp, ba))
+				k = k + 1
+				for _, v in ipairs(q[3] or {}) do also(k, v.t, LocalToWorld(v.pos, v.ang, bp, ba)) k = k + 1 end
+			end
+		end
+		for i, v in ipairs(t.via or {}) do
+			also(-i, v.t, LocalToWorld(v.pos, v.ang, t.hull:GetPos(), t.hull:GetAngles()))
+		end
+		if def.set then
+			for i, m in ipairs(def.set) do
+				local p, a = SpaceGrid.SetPlace(m, t.pos, t.ang, true)
+				if i == 1 then ghost:SetPos(p) ghost:SetAngles(a) ghost:SetColor(col) else also(i, m.t, p, a) end
+			end
+			return
+		end
 		ghost:SetPos(t.pos)
 		ghost:SetAngles(t.ang)
-		ghost:SetColor(t.ok and Color(120, 255, 160, 150) or Color(255, 90, 70, 150))
+		ghost:SetColor(col)
+		-- (the maintenance hatch: its lid is a model of its own, cl_hatch.lua)
+		if typ == "o_hatch" then
+			local p, a = LocalToWorld(SpaceGrid.HatchLid.hinge, angle_zero, t.pos, t.ang)
+			also("lid", nil, p, a, SpaceGrid.HatchLid.model)
+		end
 	end)
 end
 
@@ -557,9 +671,13 @@ function TOOL.BuildCPanel(panel)
 	panel:Help(SpaceGrid.T("panel.help"))
 	local pb = panel:Button(SpaceGrid.T("paint.to_paint"))   -- (the paint tool, spacegrid_paint.lua)
 	pb.DoClick = function() spawnmenu.ActivateTool("spacegrid_paint") end
+	SpaceGrid.PaintNewControls(panel)
 	panel:Help(SpaceGrid.T("panel.outside"))
 	panel:CheckBox(SpaceGrid.T("panel.join"), "spacegrid_build_join")
 	panel:ControlHelp(SpaceGrid.T("panel.join_help"))
+	panel:CheckBox(SpaceGrid.T("panel.both"), "spacegrid_build_both")
+	panel:ControlHelp(SpaceGrid.T("panel.both_help"))
+	panel:NumSlider(SpaceGrid.T("panel.row"), "spacegrid_build_row", 2, 8, 0)
 	panel:Help(SpaceGrid.T("panel.ends"))
 	panel:Help(SpaceGrid.T("panel.joints"))
 	panel:Help(SpaceGrid.T("panel.doors"))
@@ -576,12 +694,13 @@ function TOOL.BuildCPanel(panel)
 			grid:SetSpaceX(4); grid:SetSpaceY(4)
 			local open = false
 			for _, def in ipairs(g.parts) do
-				if def.id == chosen then open = true end
+				if def.id == chosen and SpaceGrid.MenuGroup(chosen).key == g.key then open = true end
 				local b = grid:Add("DImageButton")
 				b:SetSize(64, 64)
 				b:SetImage("spacegrid/parts/" .. def.id .. ".png")
-				b:SetTooltip(SpaceGrid.PartName(def))
+				b:SetTooltip(SpaceGrid.PartTip(def))
 				b.DoClick = function()
+					if SpaceGrid.MenuUsed then SpaceGrid.MenuUsed(def.id) end
 					RunConsoleCommand("spacegrid_build_part", def.id)
 					RunConsoleCommand("spacegrid_build_port", "1")
 					surface.PlaySound("ui/buttonclickrelease.wav")

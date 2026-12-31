@@ -106,15 +106,346 @@ local function modelData(model, skin)
 	return d
 end
 
+-- ---- doorways cut into walls (sh_core.lua, doorways in walls): a part's triangles less its doorways, and a frame round
+-- each - a gold frame like the room kit's doorways and a deck plate over the threshold. Made once per model and set of
+-- doorways; the baker and the part's own drawing (PartMeshHelper) use it.
+local CUT_OUT, CUT_IN = 2.5, 4.6       -- the wall is taken away from 2.5 outside its face (bands, lines) to its thickness + 4.6 in
+local EPS = 0.01
+
+-- a convex polygon (corners: arrays of VS numbers) split at coordinate `axis` = v: the part below, the part above
+local function splitPoly(poly, axis, v)
+	local lo, hi, n = {}, {}, #poly
+	for i = 1, n do
+		local a, b = poly[i], poly[i % n + 1]
+		local da, db = a[axis] - v, b[axis] - v
+		if da <= 0 then lo[#lo + 1] = a end
+		if da >= 0 then hi[#hi + 1] = a end
+		if (da < 0 and db > 0) or (da > 0 and db < 0) then
+			local t, m = da / (da - db), {}
+			for k = 1, VS do m[k] = a[k] + (b[k] - a[k]) * t end
+			lo[#lo + 1] = m
+			hi[#hi + 1] = m
+		end
+	end
+	return lo, hi
+end
+
+-- the pieces of a polygon outside a box (mn, mx: arrays x y z), added to `out`
+local function subtractBox(poly, mn, mx, out)
+	local rest = poly
+	for axis = 1, 3 do
+		local lo, hi = splitPoly(rest, axis, mn[axis] + EPS)
+		if #lo >= 3 then out[#out + 1] = lo end
+		if #hi < 3 then return end
+		lo, rest = splitPoly(hi, axis, mx[axis] - EPS)
+		if #rest >= 3 then out[#out + 1] = rest end
+		rest = lo
+		if #rest < 3 then return end
+	end
+	-- (what is left lies in the box: taken away)
+end
+
+-- texture coordinates of a deck face as the model has them: u, v as straight functions of x, y (read off one of its
+-- triangles; nil when it has none facing up)
+local function deckUV(md)
+	local s = md and md.buf
+	if not s then return nil end
+	for q = 0, (md.nv - 3) * VS, VS * 3 do
+		if s[q + 6] > 0.9 then
+			local x1, y1, x2, y2, x3, y3 = s[q + 1], s[q + 2], s[q + VS + 1], s[q + VS + 2], s[q + 2 * VS + 1], s[q + 2 * VS + 2]
+			local det = x1 * (y2 - y3) - y1 * (x2 - x3) + (x2 * y3 - x3 * y2)
+			if math.abs(det) > 1 then
+				local function fit(k)
+					local a1, a2, a3 = s[q + k], s[q + VS + k], s[q + 2 * VS + k]
+					local a = (a1 * (y2 - y3) - y1 * (a2 - a3) + (a2 * y3 - a3 * y2)) / det
+					local b = (x1 * (a2 - a3) - a1 * (x2 - x3) + (x2 * a3 - x3 * a2)) / det
+					local c = (x1 * (y2 * a3 - y3 * a2) - y1 * (x2 * a3 - x3 * a2) + a1 * (x2 * y3 - x3 * y2)) / det
+					return { a, b, c }
+				end
+				return { fit(7), fit(8) }
+			end
+		end
+	end
+	return nil
+end
+
+-- which way round the model's triangles go: +1 when (b - a) x (c - a) points along the normal
+local function windingOf(data)
+	for _, md in ipairs(data) do
+		local s = md.buf
+		for q = 0, (md.nv - 3) * VS, VS * 3 do
+			local ax, ay, az = s[q + VS + 1] - s[q + 1], s[q + VS + 2] - s[q + 2], s[q + VS + 3] - s[q + 3]
+			local bx, by, bz = s[q + 2 * VS + 1] - s[q + 1], s[q + 2 * VS + 2] - s[q + 2], s[q + 2 * VS + 3] - s[q + 3]
+			local cx, cy, cz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+			local d = cx * s[q + 4] + cy * s[q + 5] + cz * s[q + 6]
+			if math.abs(d) > 1 then return d > 0 and 1 or -1 end
+		end
+	end
+	return 1
+end
+
+-- the triangles of a box (part space, mins / maxs), as corner tables for flatten; uvFor(x, y, z, normal) -> u, v
+local FACES = {
+	{ Vector(1, 0, 0), { { 2, 1, 1 }, { 2, 2, 1 }, { 2, 2, 2 }, { 2, 1, 2 } } },
+	{ Vector(-1, 0, 0), { { 1, 2, 1 }, { 1, 1, 1 }, { 1, 1, 2 }, { 1, 2, 2 } } },
+	{ Vector(0, 1, 0), { { 2, 2, 1 }, { 1, 2, 1 }, { 1, 2, 2 }, { 2, 2, 2 } } },
+	{ Vector(0, -1, 0), { { 1, 1, 1 }, { 2, 1, 1 }, { 2, 1, 2 }, { 1, 1, 2 } } },
+	{ Vector(0, 0, 1), { { 1, 1, 2 }, { 2, 1, 2 }, { 2, 2, 2 }, { 1, 2, 2 } } },
+	{ Vector(0, 0, -1), { { 1, 2, 1 }, { 2, 2, 1 }, { 2, 1, 1 }, { 1, 1, 1 } } },
+}
+local function boxTris(mn, mx, uvFor, wind, tris)
+	local c = { mn, mx }
+	for _, f in ipairs(FACES) do
+		local n, q = f[1], {}
+		for i, k in ipairs(f[2]) do
+			local p = Vector(c[k[1]].x, c[k[2]].y, c[k[3]].z)
+			local u, v = uvFor(p, n)
+			q[i] = { pos = p, normal = n, u = u, v = v }
+		end
+		-- (corners listed counter-clockwise seen from outside; the model's own order wins)
+		local order = wind > 0 and { 1, 2, 3, 1, 3, 4 } or { 1, 3, 2, 1, 4, 3 }
+		for _, i in ipairs(order) do tris[#tris + 1] = q[i] end
+	end
+end
+local function tileUV(tile)
+	return function(p, n)
+		if math.abs(n.z) > 0.5 then return (p.x + 64) / tile, (p.y + 64) / tile end
+		if math.abs(n.x) > 0.5 then return (p.y + 64) / tile, (p.z + 64) / tile end
+		return (p.x + 64) / tile, (p.z + 64) / tile
+	end
+end
+
+local cutCache = {}
+local function groupNamed(data, tail)
+	for _, md in ipairs(data) do
+		if string.sub(string.lower(md.name), -#tail) == tail then return md end
+	end
+end
+
+-- the triangles of part p (of def) as they are drawn: its model's, or - with doorways in its walls - those less the
+-- doorways plus their frames (the same tables as modelData)
+function SpaceGrid.PartModelData(hull, p, def)
+	local base = modelData(def.model, def.skin)
+	if not base then return base end
+	local doors = hull and hull.SG and SpaceGrid.PartWallDoors(hull.SG, p)
+	if not doors then return base end
+	local id = def.model .. "#" .. (def.skin or 0) .. "#" .. doors.sig
+	local d = cutCache[id]
+	if d ~= nil then return d end
+	local T = SpaceGrid.WallThick or 8
+	-- the boxes taken away (part space)
+	local cuts = {}
+	for i, w in ipairs(doors) do
+		local mn, mx = SpaceGrid.WallDoorBox(w, CUT_OUT, T + CUT_IN)
+		cuts[i] = { { mn.x, mn.y, mn.z }, { mx.x, mx.y, mx.z } }
+	end
+	for _, c in ipairs(doors.fit and doors.fit.cuts or {}) do   -- (stairs, landings: sh_steps.lua)
+		cuts[#cuts + 1] = { { c[1].x, c[1].y, c[1].z }, { c[2].x, c[2].y, c[2].z } }
+	end
+	d = {}
+	for gi, md in ipairs(base) do
+		local src, buf, n = md.buf, {}, 0
+		for q = 0, (md.nv - 3) * VS, VS * 3 do
+			-- the triangle's box against the cuts: most triangles are far from them and are copied as they are
+			local hit = false
+			for _, c in ipairs(cuts) do
+				local a, b = c[1], c[2]
+				local x1, x2, x3 = src[q + 1], src[q + VS + 1], src[q + 2 * VS + 1]
+				local y1, y2, y3 = src[q + 2], src[q + VS + 2], src[q + 2 * VS + 2]
+				local z1, z2, z3 = src[q + 3], src[q + VS + 3], src[q + 2 * VS + 3]
+				if math.max(x1, x2, x3) > a[1] + EPS and math.min(x1, x2, x3) < b[1] - EPS and math.max(y1, y2, y3) > a[2] + EPS
+					and math.min(y1, y2, y3) < b[2] - EPS and math.max(z1, z2, z3) > a[3] + EPS and math.min(z1, z2, z3) < b[3] - EPS then
+					hit = true
+					break
+				end
+			end
+			if not hit then
+				for k = 1, VS * 3 do buf[n * VS + k] = src[q + k] end
+				n = n + 3
+			else
+				local polys = { { {}, {}, {} } }
+				for c = 0, 2 do
+					local v = polys[1][c + 1]
+					for k = 1, VS do v[k] = src[q + c * VS + k] end
+				end
+				for _, c in ipairs(cuts) do
+					local nxt = {}
+					for _, pg in ipairs(polys) do subtractBox(pg, c[1], c[2], nxt) end
+					polys = nxt
+				end
+				for _, pg in ipairs(polys) do
+					for i = 2, #pg - 1 do
+						for _, v in ipairs({ pg[1], pg[i], pg[i + 1] }) do
+							for k = 1, VS do buf[n * VS + k] = v[k] end
+							n = n + 1
+						end
+					end
+				end
+			end
+		end
+		d[gi] = { name = md.name, mat = md.mat, buf = buf, nv = n, trans = md.trans, surf = md.surf }
+	end
+	-- the frames: gold jambs and lintel standing a little into the opening and out of the wall, a deck plate on the
+	-- threshold
+	local wind = windingOf(base)
+	local function own(tail)
+		local md = groupNamed(d, tail)
+		if md then return md end
+		local name = "models/spacegrid/" .. tail
+		local mat = Material(name)
+		if not mat or mat:IsError() then return nil end
+		md = { name = name, mat = mat, buf = {}, nv = 0, trans = false, surf = SpaceGrid.PaintSurfaceOf and SpaceGrid.PaintSurfaceOf(name) }
+		d[#d + 1] = md
+		return md
+	end
+	local trim, deck = own("sg_trim"), groupNamed(d, "sg_floor") or own("sg_deck")
+	local duv = deckUV(deck)
+	local deckFn = duv and function(pp, nn)
+		if math.abs(nn.z) > 0.5 then
+			return duv[1][1] * pp.x + duv[1][2] * pp.y + duv[1][3], duv[2][1] * pp.x + duv[2][2] * pp.y + duv[2][3]
+		end
+		return tileUV(128)(pp, nn)
+	end or tileUV(128)
+	local adds = {}
+	local function add(md, mn, mx, uv)
+		if not md then return end
+		adds[md] = adds[md] or {}
+		boxTris(mn, mx, uv, wind, adds[md])
+	end
+	for _, q in ipairs(doors.fit and doors.fit.adds or {}) do
+		if q[1] then add(own(q[1]), q[2], q[3], q[1] == "sg_deck" and tileUV(128) or tileUV(64)) end
+	end
+	for _, w in ipairs(doors) do
+		local function box(n0, n1, s0, s1, u0, u1)
+			local mn, mx = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+			for _, a in ipairs({ n0, n1 }) do
+				for _, b in ipairs({ s0, s1 }) do
+					for _, e in ipairs({ u0, u1 }) do
+						local v = w.c + w.n * a + w.s * b + w.u * e
+						mn.x, mn.y, mn.z = math.min(mn.x, v.x), math.min(mn.y, v.y), math.min(mn.z, v.z)
+						mx.x, mx.y, mx.z = math.max(mx.x, v.x), math.max(mx.y, v.y), math.max(mx.z, v.z)
+					end
+				end
+			end
+			return mn, mx
+		end
+		local hw, hh, dn = w.hw, w.hh, -(T + 5)
+		local tuv = tileUV(64)
+		local a, b
+		if w.hatch then
+			-- a hatch over stairs: one gold frame through ceiling and floor, drawn by the room below; onto a roof it stands
+			-- up to the force field in it
+			if w.frame then
+				local top = T + (w.hatch == 2 and 4 or 1.3)
+				if w.hatch == 3 then dn, top = -(T + 1.3), 1.3 end   -- (into the ship from below: its floor's frame)
+				a, b = box(dn, top, hw - 0.4, hw + 2.4, -hh - 2.4, hh + 2.4) add(trim, a, b, tuv)
+				a, b = box(dn, top, -hw - 2.4, -hw + 0.4, -hh - 2.4, hh + 2.4) add(trim, a, b, tuv)
+				a, b = box(dn, top - 0.4, -hw + 0.4, hw - 0.4, -hh - 2.4, -hh + 0.4) add(trim, a, b, tuv)
+				a, b = box(dn, w.hatch == 3 and 0.9 or T + 1.3 - 0.4, -hw + 0.4, hw - 0.4, hh - 0.4, hh + 2.4) add(trim, a, b, tuv)
+				-- in a room above: a railing on the frame, open where the stairs come out
+				local bar = w.hatch ~= 2 and own("sg_frame")
+				if bar then
+					local flat = box
+					-- (a floor's own opening is measured from its underside, downwards)
+					local box = w.hatch == 3 and function(n0, n1, ...) return flat(-n1, -n0, ...) end or flat
+					local s1, u0, foot, z = hw + 1.2, -hh - 1.2, T + 1, T + (SpaceGrid.HATCH_RAIL or 36)
+					for _, sd in ipairs({ -1, 1 }) do
+						for _, k in ipairs({ 0, 1 / 3, 2 / 3, 1 }) do
+							local u = Lerp(k, u0, hh - 1)
+							a, b = box(foot, z - 0.6, sd * s1 - 1, sd * s1 + 1, u - 1, u + 1) add(bar, a, b, tuv)
+						end
+						a, b = box(z - 1, z + 1, sd * s1 - 1.4, sd * s1 + 1.4, u0 - 1.4, hh + 0.4) add(bar, a, b, tuv)
+						a, b = box(T + 18, T + 19.4, sd * s1 - 0.6, sd * s1 + 0.6, u0, hh - 1) add(bar, a, b, tuv)
+					end
+					a, b = box(z - 0.8, z + 0.8, -s1, s1, u0 - 1.1, u0 + 1.1) add(bar, a, b, tuv)
+					a, b = box(T + 18.2, T + 19.2, -s1, s1, u0 - 0.5, u0 + 0.5) add(bar, a, b, tuv)
+				end
+			end
+		else
+			-- (1.4 proud of the wall outside: level with it, the two flickered between two doorways side by side)
+			a, b = box(dn, 1.4, hw - 0.4, hw + 2.4, -hh, hh + 2.4) add(trim, a, b, tuv)            -- jambs
+			a, b = box(dn, 1.4, -hw - 2.4, -hw + 0.4, -hh, hh + 2.4) add(trim, a, b, tuv)
+			a, b = box(dn, 1.4, -hw - 2.4, hw + 2.4, hh - 0.4, hh + 2.4) add(trim, a, b, tuv)            -- lintel
+			a, b = box(-(T + CUT_IN), 0, -hw + 0.4, hw - 0.4, -hh, -hh + 0.8) add(deck, a, b, deckFn)      -- threshold
+		end
+		-- (no light of its own over it: the hall's light strip at the deck line runs right over the lintel - a lamp there
+		-- lay in that strip)
+	end
+	for md, tris in pairs(adds) do
+		local buf, nv = flatten(tris)
+		local o = md.nv * VS
+		for k = 1, nv * VS do md.buf[o + k] = buf[k] end
+		md.nv = md.nv + nv
+	end
+	for i = #d, 1, -1 do if d[i].nv == 0 then table.remove(d, i) end end
+	d.vmn, d.vmx = base.vmn, base.vmx
+	cutCache[id] = d
+	return d
+end
+
+-- a part with doorways in its walls is drawn, while it is not baked, by a helper with its own meshes (a model cannot
+-- be cut): one mesh per material, made once per model and set of doorways; nil when its model cannot be read
+local function singleMeshes(data)
+	if data.single then return data.single end
+	local list = {}
+	for _, md in ipairs(data) do
+		local done = 0
+		while done < md.nv do
+			local n = math.min(md.nv - done, MAXV - MAXV % 3)
+			local im = Mesh(md.mat)
+			local s = md.buf
+			mesh.Begin(im, MATERIAL_TRIANGLES, n / 3)
+			local ok, err = pcall(function()
+				local P, N = Vector(), Vector()
+				for q = done * VS, (done + n - 1) * VS, VS do
+					P:SetUnpacked(s[q + 1], s[q + 2], s[q + 3])
+					mesh.Position(P)
+					N:SetUnpacked(s[q + 4], s[q + 5], s[q + 6])
+					mesh.Normal(N)
+					mesh.TexCoord(0, s[q + 7], s[q + 8])
+					mesh.UserData(s[q + 9], s[q + 10], s[q + 11], s[q + 12])
+					mesh.Color(255, 255, 255, 255)
+					mesh.AdvanceVertex()
+				end
+			end)
+			mesh.End()
+			if not ok then ErrorNoHalt("[spacegrid] doorway mesh: " .. tostring(err) .. "\n") end
+			list[#list + 1] = { im = im, mat = md.mat, surf = md.surf, trans = md.trans, r = {} }
+			done = done + n
+		end
+	end
+	data.single = list
+	return list
+end
+
+function SpaceGrid.PartMeshHelper(hull, p, def)
+	local data = SpaceGrid.PartModelData(hull, p, def)
+	if not data or data == modelData(def.model, def.skin) then return nil end
+	local e = ents.CreateClientside("spacegrid_mesh")
+	if not IsValid(e) then return nil end
+	e:SetModel(ROOT_MODEL)
+	e:SetPos(hull:LocalToWorld(p.pos))
+	e:SetAngles(hull:LocalToWorldAngles(p.ang))
+	e:SetParent(hull)
+	e:Spawn()
+	e:SetLocalPos(p.pos)
+	e:SetLocalAngles(p.ang)
+	e.SGMulti = singleMeshes(data)
+	e.SGHull, e.SGPid = hull, p.id
+	if data.vmn then e:SetRenderBounds(data.vmn - Vector(8, 8, 8), data.vmx + Vector(8, 8, 8)) end
+	e:DrawShadow(false)
+	return e
+end
+
 local floor = math.floor
 local function keyOf(pos)
 	-- (+ 0: a part at -0 must not get a block of its own)
 	return (floor(pos.x / CELL) + 0) .. "," .. (floor(pos.y / CELL) + 0) .. "," .. (floor(pos.z / CELL) + 0)
 end
 
--- A block's meshes go: their entities stop drawing at once and are removed; the meshes themselves are freed a
--- moment later. (Freed at once, the game could still draw one in the same frame - the full suite crashed the game
--- with an access violation four times, whenever a part was added to a baked block.)
+--
+--
+--
 local function dropChunk(c)
 	for _, e in ipairs(c.ents) do
 		if IsValid(e) then
@@ -245,11 +576,11 @@ local function bakeChunk(hull, key, change)
 	for _, p in pairs(st.parts) do
 		if keyOf(p.pos) == key and p.id ~= skip then list[#list + 1] = p end
 	end
-	-- The block's helpers stand in the middle of its parts, and the corners are written from there: the game lights a
-	-- mesh from where its entity stands. From the block's middle - for a corridor 256 units above its roof - the ship's
-	-- room lamps (moving lights of 330 units, cl_light.lua) hardly reached it, and a part went some 10 % darker inside
-	-- each time it was merged after a change (suite paintlight). (render.SetLightingOrigin in the helper's Draw
-	-- changed nothing.)
+	--
+	--
+	--
+	--
+	--
 	if #list > 0 then
 		local sx, sy, sz = 0, 0, 0
 		for _, p in ipairs(list) do sx, sy, sz = sx + p.pos.x, sy + p.pos.y, sz + p.pos.z end
@@ -262,7 +593,7 @@ local function bakeChunk(hull, key, change)
 		do
 			local pid = p.id
 			local def = SpaceGrid.Parts[p.t]
-			local data = def and modelData(def.model, def.skin)
+			local data = def and SpaceGrid.PartModelData(hull, p, def)   -- (with doorways in its walls: cut, above)
 			-- a part whose model cannot be read stays a single model
 			if data then
 				pids[pid] = true

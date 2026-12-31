@@ -55,6 +55,26 @@ local function short(name)
 	return s:sub(1, 1):upper() .. s:sub(2)
 end
 
+-- the parts taken last, newest first; kept over a restart
+local USED = "spacegrid_last_parts"
+function SpaceGrid.MenuUsed(id)
+	local list = { id }
+	for k in string.gmatch(cookie.GetString(USED, ""), "[%w_]+") do
+		if k ~= id and #list < 18 then list[#list + 1] = k end
+	end
+	cookie.Set(USED, table.concat(list, " "))
+end
+local function lastUsed()
+	local out = {}
+	for k in string.gmatch(cookie.GetString(USED, ""), "[%w_]+") do
+		local def = SpaceGrid.Parts[k]
+		if def and (def.family == "hull" or def.family == "set") and not SpaceGrid.MenuHidden[k] then out[#out + 1] = def end
+	end
+	return out
+end
+local ICONS = { ships = "world", rooms = "house", corridors = "arrow_right", updown = "arrow_up", doors = "door", glass = "picture_empty", ends = "stop",
+	engines = "lightning", outside = "wrench", furniture = "lamp", advanced = "bricks" }
+
 local function tile(grid, def)
 	local t = grid:Add("DPanel")
 	t:SetSize(128, 158)
@@ -62,8 +82,10 @@ local function tile(grid, def)
 	local b = t:Add("DImageButton")
 	b:SetPos(0, 0); b:SetSize(128, 128)
 	b:SetImage("spacegrid/parts/" .. def.id .. ".png")
-	b:SetTooltip(SpaceGrid.PartName(def))
+	b:SetTooltip(SpaceGrid.PartTip(def))
+	b.SGPartId = def.id
 	b.DoClick = function()
+		SpaceGrid.MenuUsed(def.id)
 		RunConsoleCommand("spacegrid_build_part", def.id)
 		RunConsoleCommand("spacegrid_build_port", "1")
 		RunConsoleCommand("gmod_tool", "spacegrid_build")
@@ -93,6 +115,17 @@ spawnmenu.AddCreationTab("SpaceGrid", function()
 	find:Dock(TOP); find:SetTall(24); find:DockMargin(0, 0, 0, 6)
 	find:SetPlaceholderText(SpaceGrid.T("menu.find"))
 	find.SGFind = true
+	-- (its own look: the menu's skin drew dark letters on a dark box, what was typed and "Find a part ..." could not be read)
+	find.Paint = function(self, w, h)
+		surface.SetDrawColor(22, 27, 34, 235)
+		surface.DrawRect(0, 0, w, h)
+		if self:HasFocus() then surface.SetDrawColor(GOLD) else surface.SetDrawColor(90, 104, 120, 255) end
+		surface.DrawOutlinedRect(0, 0, w, h)
+		if self:GetText() == "" then
+			draw.SimpleText(self:GetPlaceholderText() or "", "DermaDefault", 5, h / 2, Color(165, 172, 182), TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		end
+		self:DrawTextEntryText(Color(235, 238, 243), Color(120, 90, 30), Color(235, 238, 243))
+	end
 	find:SetUpdateOnType(true)
 	local tree = left:Add("DTree")
 	tree:Dock(FILL)
@@ -122,17 +155,25 @@ spawnmenu.AddCreationTab("SpaceGrid", function()
 		scroll:InvalidateLayout(true)
 	end
 
-	local all, total = {}, 0
+	local all, total, once = {}, 0, {}
 	for _, sec in ipairs(menu) do
 		for _, g in ipairs(sec.groups) do
 			all[#all + 1] = g
-			total = total + #g.parts
+			for _, def in ipairs(g.parts) do   -- (a part with a second place counts once)
+				if not once[def.id] then once[def.id] = true total = total + 1 end
+			end
 		end
 	end
 	local top = tree:AddNode(SpaceGrid.T("menu.all") .. " (" .. total .. ")", "icon16/bricks.png")
 	top.DoClick = function() shown = all; find:SetText(""); show(all) end
+	local last = tree:AddNode(SpaceGrid.T("menu.last"), "icon16/clock.png")
+	last.DoClick = function()
+		shown = { { key = "last", shown = SpaceGrid.T("menu.last"), parts = lastUsed() } }
+		find:SetText("")
+		show(shown)
+	end
 	for _, sec in ipairs(menu) do
-		local node = tree:AddNode(SpaceGrid.T("sec." .. sec.key), "icon16/folder.png")
+		local node = tree:AddNode(SpaceGrid.T("sec." .. sec.key), "icon16/" .. (ICONS[sec.key] or "folder") .. ".png")
 		node.DoClick = function() shown = sec.groups; find:SetText(""); show(sec.groups) end
 		for _, g in ipairs(sec.groups) do
 			local sub = node:AddNode(SpaceGrid.T("grp." .. g.key) .. " (" .. #g.parts .. ")", "icon16/brick.png")
@@ -142,19 +183,19 @@ spawnmenu.AddCreationTab("SpaceGrid", function()
 		node:SetExpanded(true, true)
 	end
 
-	-- the search box: every part whose name holds all the words typed, in one list; emptied, the tree's choice is back
+	-- the search box: every part whose name or tip (what it does) holds all the words typed, in one list; emptied, the tree's choice is back
 	find.OnValueChange = function(_, text)
 		local words = {}
 		for w in string.gmatch(string.lower(text or ""), "%S+") do words[#words + 1] = w end
 		if #words == 0 then show(shown or { all[1] }) return end
-		local found = {}
+		local found, had = {}, {}
 		for _, g in ipairs(all) do
 			for _, def in ipairs(g.parts) do
-				local hay, ok = string.lower(SpaceGrid.PartName(def) .. " " .. def.name .. " " .. def.id .. " " .. SpaceGrid.T("grp." .. g.key) .. " " .. g.title .. " " .. SpaceGrid.T("sec." .. g.sec)), true
+				local hay, ok = string.lower(SpaceGrid.PartTip(def) .. " " .. def.name .. " " .. def.id .. " " .. SpaceGrid.T("grp." .. g.key) .. " " .. g.title .. " " .. SpaceGrid.T("sec." .. g.sec)), true
 				for _, w in ipairs(words) do
 					if not string.find(hay, w, 1, true) then ok = false break end
 				end
-				if ok then found[#found + 1] = def end
+				if ok and not had[def.id] then had[def.id] = true found[#found + 1] = def end
 			end
 		end
 		show({ { key = "found", shown = SpaceGrid.T("menu.found"):format(#found), parts = found } })

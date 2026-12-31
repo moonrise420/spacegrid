@@ -100,6 +100,9 @@ if SERVER then
 		if not IsValid(e) then return false end
 		local hull = self.SGHull
 		if e == hull or e == self.SGLayer or e == self then return true end
+		-- (the same ship's mines lay inside each other in a minefield. Now two mines pass through each other only while
+		-- one of them is just out of the chute; settled ones bump, a mine never counts a mine as a target)
+		if e.SGMine and self.SGSettled and e.SGSettled then return false end
 		if e.SGPhase or e.SGMissile or e.SGMine then return IsValid(hull) and e.SGHull == hull end
 		if e.SpaceGridKeel and IsValid(e.SGHull) then e = e.SGHull if e == hull then return true end end
 		local s = shipOf(e)
@@ -296,6 +299,10 @@ if SERVER then
 			ph:AddAngleVelocity(VectorRand() * 25)
 		end
 		live[#live + 1] = m
+		-- out of the chute: solid to the other mines from now on (the physics keeps a collision answer until told)
+		timer.Simple(1.5, function()
+			if IsValid(m) then m.SGSettled = true m:CollisionRulesChanged() end
+		end)
 		-- the player's limit: the oldest ones go
 		local max = W().CV.mines and W().CV.mines:GetInt() or 0
 		if max > 0 then

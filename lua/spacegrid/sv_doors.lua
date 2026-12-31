@@ -9,7 +9,7 @@ local HOLD = 1.0      -- seconds it stays open after the last player left
 local BLOCK = 34      -- a player this close to the door's middle stands in the doorway: it does not shut on him
 local GATE_BLOCK = 24 -- a gate: a player's middle this close to its sheet stands in its opening
 local GATE_NEAR, GATE_NEAR_RIDING, GATE_HOLD = 230, 900, 2.0   -- an automatic gate: how near on foot / in a seat opens it, how long it stays open
-local DOOR_KIND = { quad = 1, iris = 2, shutter = 3, blast = 4, jaws = 5 }   -- part data's `kind` -> the door entity's (spacegrid_door.lua)
+local DOOR_KIND = { quad = 1, iris = 2, shutter = 3, blast = 4, jaws = 5, ramp = 6 }   -- part data's `kind` -> the door entity's (spacegrid_door.lua)
 
 -- make the doors of a hull match its parts (called by SpaceGrid.Commit)
 function SpaceGrid.SyncDoors(hull)
@@ -58,10 +58,12 @@ function SpaceGrid.SyncDoors(hull)
 					d:Spawn()
 					d:SetParent(hull)
 					d.SGPart = not g.joint and part or nil
+					d:SetNWInt("SGPid", g.joint and part.part or pid)   -- (it takes its part's paint, in a joint that of the wall's: sh_paint.lua)
 					d.SGJoint = g.joint   -- (a flat hangar door in a joint: R takes it out of the joint, the tool)
 					d.SGAuto = dd.auto == true   -- (a gate that opens by itself for who comes near)
 					if IsValid(hull.SGOwner) and d.CPPISetOwner then d:CPPISetOwner(hull.SGOwner) end
 					hull:DeleteOnRemove(d)
+					if dd.kind == "ramp" and SpaceGrid.RampFor then SpaceGrid.RampFor(hull, d) end
 					g[#g + 1] = d
 				end
 			end
@@ -79,12 +81,17 @@ function SpaceGrid.SyncDoors(hull)
 	local fields = hull.SGFields or {}
 	hull.SGFields = fields
 	local ends = SpaceGrid.StateEnds(hull.SG)   -- (now: with welds on the ship its body is rebuilt a tick later)
+	-- (a hatch over stairs that leads onto the roof: kept under "h<stairs>" while nothing is built above - sh_core.lua)
+	local roof = {}
+	for _, h in ipairs(SpaceGrid.StateHatches(hull.SG).list) do if h.open then roof["h" .. h.stairs.id] = h end end
 	for pid, g in pairs(fields) do
 		-- (a force-field plug in a joint: kept under "j<key>", it goes with its wall - sh_core.lua, JointSeals)
 		local gone
 		if g.joint then
 			local e = ends[g.joint]
 			gone = not e or e.t ~= g.t or e.pos ~= g.pos
+		elseif g.hatch then
+			gone = roof[pid] == nil or roof[pid].stairs ~= g.part
 		else
 			gone = g.part ~= hull.SG.parts[pid]
 		end
@@ -97,12 +104,13 @@ function SpaceGrid.SyncDoors(hull)
 	end
 	local function spawnFields(gkey, list, g, part)
 		for _, fd in ipairs(list) do
-			local lpos, lang = LocalToWorld(fd.pos, Angle(0, fd.yaw or 0, 0), part.pos, part.ang)
+			local lpos, lang = LocalToWorld(fd.pos, Angle(fd.pitch or 0, fd.yaw or 0, 0), part.pos, part.ang)
 			local e = ents.Create("spacegrid_field")
 			if IsValid(e) then
 				e:SetWide(fd.w)
 				e:SetTall(fd.h)
 				e:SetOn(true)
+				if fd.passable then e:SetPassable(true) end
 				e:SetPos(hull:LocalToWorld(lpos))
 				e:SetAngles(hull:LocalToWorldAngles(lang))
 				e:Spawn()
@@ -120,12 +128,25 @@ function SpaceGrid.SyncDoors(hull)
 		if IsValid(g[1]) then g[1]:SGHum() end
 	end
 	for key, e in pairs(ends) do
-		local list = e.joint and SpaceGrid.Parts[e.t].fields
+		local list = (e.joint or e.step) and SpaceGrid.Parts[e.t].fields
+		if list and e.step then   -- (stairs stand at this end: who climbs walks through, sh_steps.lua)
+			local pass = {}
+			for i, f in ipairs(list) do pass[i] = { pos = f.pos, yaw = f.yaw, w = f.w, h = f.h, passable = true } end
+			list = pass
+		end
 		if list and not fields["j" .. key] then spawnFields("j" .. key, list, { joint = key, t = e.t, pos = e.pos }, e) end
 	end
 	for pid, part in pairs(hull.SG.parts) do
 		local list = SpaceGrid.Parts[part.t].fields
 		if list and not fields[pid] then spawnFields(pid, list, { part = part }, part) end
+	end
+	for key, h in pairs(roof) do
+		if not fields[key] then
+			-- (lying 2 over the stairs' top platform: it holds the air, who climbs walks through)
+			local s = SpaceGrid.HatchStairs[h.stairs.t]
+			spawnFields(key, { { pos = Vector((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2, s.rise + 2), pitch = -90, w = s.y1 - s.y0, h = s.x1 - s.x0, passable = true } },
+				{ part = h.stairs, hatch = true }, h.stairs)
+		end
 	end
 	SpaceGrid.SyncSeats(hull)
 end
@@ -299,7 +320,7 @@ function SpaceGrid.ThrowBack(self, e, w, h)
 	if e.SGHull == hull or e.SGRiderOf == hull or e == hull.SGCore then return end
 	-- (nor the keel of a ship this one lies in for the moment - a ship pasted into it, the halves of a cut, sv_keel.lua KeelApart:
 	-- the pasted copy's shut doors put the flying ship 198, 558, 1035, 1551 units away, one push a tick, and left its crew
-	-- standing in the air., hunt_pastecrew; the ships' own wall check, SheetWall, already let them pass)
+	-- standing in the air; the ships' own wall check, SheetWall, already let them pass)
 	if e.SGApart and e.SGApart[hull] ~= nil then return end
 	local hk = hull.SGKeel
 	if IsValid(e.SGHull) and IsValid(hk) and hk.SGApart and hk.SGApart[e.SGHull] ~= nil then return end
@@ -598,6 +619,9 @@ timer.Create("SpaceGrid.Doors", 0.2, 0, function()
 			end
 		end
 		d.SGInWay = inWay
+		-- (no ship energy, sv_power.lua: nothing opens by itself; doorways are pushed open and shut by hand, E)
+		local dead = own and SpaceGrid.Powered and not SpaceGrid.Powered(own)
+		if dead then near = false else d.SGHandOpen = nil end
 		local lock = d.SGLock
 		if lock and IsValid(lock.a) and IsValid(lock.b) then
 			locks[lock] = true
@@ -619,7 +643,7 @@ timer.Create("SpaceGrid.Doors", 0.2, 0, function()
 			local want
 			if d:GetLocked() then want = false
 			elseif d.SGWireOpen then want = true
-			else want = (d.SGStay or 0) > now end
+			else want = (d.SGStay or 0) > now or (dead and d.SGHandOpen == true) end
 			-- it never shuts on a player who stands in the doorway (a lock or a wire can ask for that)
 			if not want and d:GetOpen() and inWay then want = true end
 			d:SGSetOpen(want)
